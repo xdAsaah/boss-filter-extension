@@ -320,18 +320,59 @@ const BossAutoSearch = {
     const cur = task.tasks[idx] || task.tasks[0];
     task.taskIndex = idx;
 
-    // ★ 防死循环：同一组反复重启超过 3 次 → 判定异常，中止整轮
-    //   （曾经因为翻页误点普通链接导致整页跳转 → 重载后又被接管 → 无限刷新）
+    // ★ 防死循环：同一组反复重启超过 3 次 → **跳过这一组**，继续后面的组
+    //
+    //   旧逻辑是直接 abort 整轮，后果很严重：某组卡住会导致后面所有组都不跑了。
+    //   实测事故：4 组任务只跑完第 1 组（19 个），第 2 组反复重启 4 次后整轮中止，
+    //   剩下 2 组（ai应用）根本没搜 —— 用户看到「搜了一轮才 19 个」。
+    //
+    //   现在改成：跳过出问题的那一组，把剩下的组跑完。
     task.attempts = task.attempts || {};
     const akey = String(idx);
     task.attempts[akey] = (task.attempts[akey] || 0) + 1;
+
+    // ★ 无进展检测：重启了但累计结果没涨，说明这组根本没在推进（页面在空转）。
+    //   第 2 次无进展就跳过，不用等 4 次，省时间也少一次无效刷新。
+    task.progressMarks = task.progressMarks || {};
+    const lastMark = Number(task.progressMarks[akey]) || 0;
+    const nowTotal = Number(task.totalCollected) || 0;
+    const noProgress = task.attempts[akey] >= 2 && nowTotal <= lastMark;
     await this.saveTask(task);
-    if (task.attempts[akey] > 3) {
-      this.log(`第 ${idx + 1} 组反复重启 ${task.attempts[akey]} 次，疑似陷入循环，已中止`, 'error');
-      await this.abort('陷入重启循环');
+
+    if (noProgress || task.attempts[akey] > 3) {
+      const why = noProgress
+        ? `第 ${idx + 1} 组重启 ${task.attempts[akey]} 次且结果没有增加`
+        : `第 ${idx + 1} 组反复重启 ${task.attempts[akey]} 次`;
+      this.log(`${why}，跳过该组继续后面的搜索`, 'warn');
+      task.tasks[idx].done = true;
+      task.tasks[idx].skipped = true;
+
+      const nextIdx = task.tasks.findIndex(t => !t.done);
+      if (nextIdx >= 0) {
+        task.taskIndex = nextIdx;
+        await this.saveTask(task);
+        const next = task.tasks[nextIdx];
+        this.log(`前往下一组：${next.city || '不限'} · ${next.keyword || '不限'}`, 'info');
+        await BossAutoPilot.sleep(1200);
+        this._navigate(this.urlFor(next));
+        return true;
+      }
+
+      // 所有组都处理完了（有些是跳过的）→ 正常收尾
+      task.active = false;
+      task.finishedAt = Date.now();
+      await this.saveTask(task);
+      this.isRunning = false;
+      const merged = await this.loadResults();
+      this.log(`全部任务已处理（部分分组被跳过），共筛出 ${merged.length} 个岗位`, 'warn');
       this.hooks.progress('');
+      this.hooks.onFinished(merged);
       return true;
     }
+
+    // 记录本次开始时的累计值，下次重启时用来判断「有没有进展」
+    task.progressMarks[akey] = nowTotal;
+    await this.saveTask(task);
 
     this.isRunning = true;
     this.log(`[${idx + 1}/${task.tasks.length}] 正在筛选：${cur.city || '不限城市'} · ${cur.keyword || '不限关键词'}`, 'info');
@@ -447,7 +488,19 @@ const BossAutoSearch = {
     const old = await this.loadResults();
     const [merged, added] = this.mergeResults(old, collected);
     task.totalCollected = merged.length;
-    if (task.tasks[task.taskIndex]) task.tasks[task.taskIndex].done = true;
+
+    // ★ 标记「当前这组」完成时不要盲信 task.taskIndex。
+    //   taskIndex 可能因为 URL 重新定位 / 页面重载而错乱，一旦指到已完成的组，
+    //   tasks[taskIndex].done 就永远停在旧值，findIndex(!done) 会一直返回同一组
+    //   → 反复跳同一个 URL → 无限重启循环（实测事故就是这么来的）。
+    //   这里用「taskIndex 指向的组还没完成就用它，否则退回第一个未完成的组」。
+    let curIdx = task.taskIndex;
+    if (!task.tasks[curIdx] || task.tasks[curIdx].done) {
+      const fallback = task.tasks.findIndex(t => !t.done);
+      if (fallback >= 0) curIdx = fallback;
+    }
+    if (task.tasks[curIdx]) task.tasks[curIdx].done = true;
+    task.taskIndex = curIdx;
 
     await this._set({ [this.RESULT_KEY]: merged });
     this.log(`本组新增 ${added.length} 个（去重后累计 ${merged.length} 个）`, 'success');

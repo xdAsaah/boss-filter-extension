@@ -53,6 +53,7 @@ const suites = [
   ['工作经验测试', 'experience-test.js'],
   ['去重/每日上限测试', 'dedup-daily-test.js'],
   ['停止/间隔测试', 'autosearch-stop-test.js'],
+  ['自动搜索循环修复测试', 'autosearch-loop-test.js'],
   ['外包/间隔设置测试', 'outsourcing-test.js'],
   ['猎头/地点测试', 'headhunter-location-test.js'],
   ['学历筛选测试', 'education-test.js'],
