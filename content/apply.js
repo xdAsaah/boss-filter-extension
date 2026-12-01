@@ -268,13 +268,16 @@ const BossApply = {
     if (!url) return { success: false, reason: '找不到岗位详情链接' };
 
     const DetailApply = window.BossDetailApply;
+    const TASK_KEY = DetailApply ? DetailApply.TASK_KEY : '_bossApplyTask';
+    const RESULT_KEY = DetailApply ? DetailApply.RESULT_KEY : '_bossApplyResult';
+    const ACK_KEY = DetailApply ? DetailApply.ACK_KEY : '_bossApplyAck';
 
-    // 清掉上一次的结果，避免读到脏数据
-    await this._storageRemove(DetailApply ? DetailApply.RESULT_KEY : '_bossApplyResult');
+    // 清掉上一次的任务/结果/心跳，避免读到脏数据
+    await this._storageRemove([RESULT_KEY, ACK_KEY]);
 
     // 下发任务
     await this._storageSet({
-      [DetailApply ? DetailApply.TASK_KEY : '_bossApplyTask']: {
+      [TASK_KEY]: {
         jobId: card.jobId,
         url,
         greeting: this.config.apply.greeting,
@@ -285,19 +288,50 @@ const BossApply = {
 
     const win = window.open(url, '_blank');
     if (!win) {
+      await this._storageRemove([TASK_KEY]);
       return { success: false, reason: '新标签页被拦截，请允许本网站弹出窗口' };
     }
 
-    const res = await this.waitForResult(card.jobId, 45000);
+    // 尽量让详情页在前台执行：后台标签的定时器会被浏览器节流甚至丢弃，
+    // 这正是「详情页一直不写回结果」的常见原因。
+    try { win.focus(); } catch (e) {}
+
+    // ★ 第一步：等心跳。详情页 content script 起来后会写 ACK。
+    //   等不到就说明详情页根本没执行 —— 这是**失败**，不是「结果不明」，
+    //   必须让调用方回滚占坑，否则岗位会被永久当成已投、今日计数还会虚增。
+    const acked = await this.waitForAck(ACK_KEY, card.jobId, 15000);
+    if (!acked) {
+      try { if (win && !win.closed) win.close(); } catch (e) {}
+      await this._storageRemove([TASK_KEY, ACK_KEY]);
+      return {
+        success: false,
+        reason: '详情页未启动（标签页被后台节流/丢弃，或内容脚本未注入）',
+      };
+    }
+
+    // ★ 第二步：详情页已经开干，等它写回结果
+    const res = await this.waitForResult(card.jobId, 60000);
 
     try { if (win && !win.closed) win.close(); } catch (e) {}
 
-    // ★ 超时 / 结果不明 → 标记 ambiguous。
-    //   详情页很可能已经点了「立即沟通」并建好了会话，只是结果没来得及写回。
-    //   这种情况绝不能当成「失败」然后重投一次 —— 调用方会保留「已投递」占坑。
-    if (!res) return { success: false, ambiguous: true, reason: '详情页处理超时（结果不明）' };
+    // 详情页确实执行了、但结果没回来 → 才算是「结果不明」。
+    // 这种情况会话很可能已经建立，所以保留占坑、不重投。
+    if (!res) return { success: false, ambiguous: true, started: true, reason: '详情页处理超时（结果不明）' };
     if (res.reason === 'already') return { success: true, reason: 'already', already: true };
     return { success: !!res.success, reason: res.reason || '' };
+  },
+
+  /** 等详情页的心跳（证明内容脚本真的跑起来了） */
+  async waitForAck(ackKey, jobId, timeout = 15000) {
+    const start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (this.stopRequested) return false;
+      const st = await this._storageGet([ackKey]);
+      const a = st[ackKey];
+      if (a && a.jobId === jobId) return true;
+      await this.sleep(300);
+    }
+    return false;
   },
 
   /** 轮询详情页写回的结果 */

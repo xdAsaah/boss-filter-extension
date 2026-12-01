@@ -15,6 +15,10 @@
 const BossDetailApply = {
   TASK_KEY: '_bossApplyTask',
   RESULT_KEY: '_bossApplyResult',
+  // ★ 心跳：详情页 content script 一启动就写这个，证明「我拿到了任务、开始干活了」
+  //   列表页用它区分「详情页根本没起来」和「起来了但处理超时」——
+  //   前者是失败（可重试），后者才是结果不明（要保留占坑防重复投）。
+  ACK_KEY: '_bossApplyAck',
   TASK_TTL: 90 * 1000,
 
   /** 详情页选择器（真实页面已验证） */
@@ -71,7 +75,21 @@ const BossDetailApply = {
 
     // 非本任务对应的岗位，不处理（避免误伤用户手动打开的页面）
     const taskPath = (task.url || '').split('?')[0];
-    if (taskPath && !location.href.startsWith(taskPath)) return false;
+    if (taskPath && !location.href.startsWith(taskPath)) {
+      // ★ 这里也要写结果，否则列表页会一直等到超时，
+      //   最后被误判成「结果不明」→ 岗位被当成已投，实际没投。
+      await this._storageSet({
+        [this.RESULT_KEY]: {
+          jobId: task.jobId, url: location.href, success: false,
+          reason: '详情页 URL 与任务不匹配（可能被重定向）', ts: Date.now(),
+        },
+      });
+      await this._storageRemove([this.TASK_KEY]);
+      return true;
+    }
+
+    // ★ 先写心跳：告诉列表页「详情页真的跑起来了」
+    await this._storageSet({ [this.ACK_KEY]: { jobId: task.jobId, ts: Date.now() } });
 
     await this.run(task);
     return true;
