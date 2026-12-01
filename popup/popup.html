@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BOSS筛选投递</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <h1>🎯 BOSS筛选投递</h1>
+      <label class="switch">
+        <input type="checkbox" id="toggleEnabled" checked>
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <!-- Stats -->
+    <div class="stats-bar">
+      <span class="stat">过滤: <strong id="statFiltered">0</strong></span>
+      <span class="stat">投递: <strong id="statApplied">0</strong></span>
+    </div>
+
+    <!-- 页面注入状态 -->
+    <div class="inject-bar" id="injectBar">
+      <span class="inject-status" id="injectStatus">检测页面中…</span>
+      <span class="inject-btns">
+        <button class="btn btn-inject btn-small" id="btnInject">注入到当前页面</button>
+        <button class="btn btn-reload btn-small" id="btnReload" title="重新加载 BOSS 页面（重新加载后内容脚本会自动注入）">重载页面</button>
+      </span>
+    </div>
+
+    <!-- 站点授权提示 -->
+    <div class="inject-hint" id="injectHint" style="display:none">
+      <strong>Edge 还没有授予 BOSS 站点访问权限</strong>
+      <p>点击上面的 <b>「授权并注入」</b>，浏览器会弹出一次标准授权确认。授权成功后会自动注入，不需要再进入 Edge 扩展设置手动找开关。</p>
+      <div class="inject-hint-actions">
+        <button class="btn btn-small" id="btnCopyDiag">复制诊断信息</button>
+        <span class="inject-hint-tip">只需授权一次；之后重载插件不会重置可选权限</span>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="filter">筛选条件</button>
+      <button class="tab" data-tab="apply">投递设置</button>
+    </nav>
+
+    <!-- Filter Tab -->
+    <section class="tab-content active" id="tab-filter">
+      <!-- Search keywords -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🔍 搜索关键词</h3>
+        </div>
+        <label class="input-label">插件会拿这些词去 BOSS 上搜索（逗号分隔）</label>
+        <textarea id="searchKeywords" rows="2" placeholder="agent, 大模型"></textarea>
+        <p class="hint">留空则用下面的「筛选关键词」来搜索</p>
+      </div>
+
+      <!-- Job type -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🎓 求职类型</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleJobType">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <select id="jobTypeValue">
+          <option value="intern">只要实习</option>
+          <option value="fulltime">只要全职</option>
+        </select>
+        <p class="hint">优先交给 BOSS 服务端按类型筛选（实习 1902 / 全职 1901）；勾选「只要实习」后，下面的薪资范围默认按「元/天」来筛</p>
+      </div>
+
+      <!-- 工作经验 -->
+      <div class="section">
+        <div class="section-header">
+          <h3>📅 工作经验</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleExperience">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <label class="input-label">勾选你愿意接受的档位（多选；交给 BOSS 服务端筛，每个档位各搜一轮）</label>
+        <div class="check-grid" id="experienceBox"></div>
+        <div class="exp-actions">
+          <button type="button" class="btn btn-small" id="expDefault">排除 1 年以上</button>
+          <button type="button" class="btn btn-small" id="expAll">全选</button>
+          <button type="button" class="btn btn-small" id="expNone">全不选</button>
+        </div>
+        <p class="hint" id="experienceHint">默认只保留「经验不限 / 在校生 / 应届生 / 1年以内」，即排除 1-3年 及以上。</p>
+      </div>
+
+      <!-- Keywords -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🔑 关键词筛选</h3>
+        </div>
+        <div class="radio-group">
+          <label><input type="radio" name="keywordMode" value="or" checked> 任一匹配 (OR)</label>
+          <label><input type="radio" name="keywordMode" value="and"> 全部匹配 (AND)</label>
+        </div>
+        <label class="input-label">岗位里要包含（卡片 + 完整 JD，逗号分隔）</label>
+        <textarea id="keywordsInclude" rows="2" placeholder="agent, 智能体"></textarea>
+        <label class="input-label">排除关键词</label>
+        <textarea id="keywordsExclude" rows="2" placeholder="外包, 培训"></textarea>
+      </div>
+
+      <!-- 排除公司 -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🏢 排除公司</h3>
+        </div>
+        <label class="input-label">不要这些公司的岗位（逗号分隔，模糊匹配公司名）</label>
+        <textarea id="companyBlacklist" rows="2" placeholder="外包公司, 培训机构"></textarea>
+
+        <label class="checkline" style="margin-top:10px">
+          <input type="checkbox" id="toggleExcludeOutsourcing" checked>
+          <span><b>排除外包 / 人力中介公司</b>（推荐）</span>
+        </label>
+        <p class="hint">
+          按公司名识别：命中「外包 / 劳务 / 派遣 / 人力 / 猎头」等字眼，
+          或属于常见外包公司（中软国际、软通动力、文思海辉、博彦、法本…）就跳过。<br>
+          只认公司名、不看 JD，尽量不误杀；如果误伤了你的目标公司，把上面这个勾去掉即可。
+        </p>
+      </div>
+
+      <!-- HR Activity -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🟢 HR活跃度</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleHrActivity" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+        <select id="hrMinLevel">
+          <option value="today">仅显示今日活跃</option>
+          <option value="three_days">3日内活跃</option>
+          <option value="week">本周活跃</option>
+          <option value="any">不限</option>
+        </select>
+      </div>
+
+      <!-- Location -->
+      <div class="section">
+        <div class="section-header">
+          <h3>📍 工作地点</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleLocation">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <label class="input-label">城市（逗号分隔）</label>
+        <input type="text" id="locationCities" placeholder="北京, 上海, 深圳">
+        <label class="input-label">区域（可选）</label>
+        <input type="text" id="locationDistricts" placeholder="朝阳区, 浦东新区">
+      </div>
+
+      <!-- Salary -->
+      <div class="section">
+        <div class="section-header">
+          <h3>💰 薪资范围</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleSalary">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <label class="input-label">计价单位</label>
+        <select id="salaryUnit">
+          <option value="auto">自动（跟随求职类型）</option>
+          <option value="day">日薪 · 元/天（实习）</option>
+          <option value="month">月薪 · K/月（全职）</option>
+        </select>
+        <div class="range-row">
+          <input type="number" id="salaryMin" placeholder="最低" min="0" max="20000">
+          <span class="range-sep">—</span>
+          <input type="number" id="salaryMax" placeholder="最高" min="0" max="20000">
+          <span class="unit" id="salaryUnitLabel">元/天</span>
+        </div>
+        <p class="hint" id="salaryHint">填 100 与 400 表示只留 100~400 元/天的岗位；留 0 表示该端不限</p>
+      </div>
+
+      <!-- 已沟通过滤 -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🚫 已沟通过滤</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleSkipContacted" checked>
+            <span class="slider"></span>
+          </label>
+        </div>
+        <label class="input-label">BOSS 的搜索推荐会反复推同一批岗位，默认把聊过的剔掉</label>
+        <label class="checkline">
+          <input type="checkbox" id="checkDetailApplied">
+          <span>深度复核：逐条打开详情页确认是否已沟通</span>
+        </label>
+        <p class="hint" id="contactedHint">
+          关闭「深度复核」时只用本地投递记录（快，只覆盖本插件投过的）；
+          打开后会逐条拉详情页（慢一些，能发现你在 BOSS 上手动聊过的岗位）。
+        </p>
+      </div>
+    </section>
+
+    <!-- Apply Tab -->
+    <section class="tab-content" id="tab-apply">
+      <div class="section">
+        <h3>💬 默认打招呼语</h3>
+        <textarea id="applyGreeting" rows="3" placeholder="您好，我对该岗位很感兴趣..."></textarea>
+      </div>
+      <div class="section">
+        <h3>⏱ 投递间隔</h3>
+        <div class="range-row">
+          <span class="unit">每次投递之间等待</span>
+          <input type="number" id="applyInterval" min="1" max="300" value="1" style="width:80px">
+          <span class="unit">秒</span>
+        </div>
+        <p class="hint">
+          自己填，默认 <b>1 秒</b>。数字越大越慢、越安全；1 秒最快要配合下面的每日上限用。<br>
+          ⚠️ 间隔越短越像脚本。真正的止损靠<b>每日上限</b>和 BOSS 自己的次数限制。
+        </p>
+      </div>
+      <div class="section">
+        <h3>📊 每日上限</h3>
+        <input type="number" id="applyDailyLimit" min="0" max="999" value="200" placeholder="0 = 不限">
+        <span class="unit">个岗位 / 天</span>
+        <p class="hint">
+          按本地日期计算，<b>跨天自动归零</b>。与上面的「单次上限」不同：单次上限只限制本轮，
+          关掉面板再点一次就重置；每日上限是「今天一共投多少」，才是真正兜住 BOSS 每日沟通额度的那道闸。<br>
+          公开资料：BOSS 免费账号约 40-100 沟通/天，会员 50-200，<b>次日 0 点重置</b>。
+          设 200 偏高，建议留有余量（很多人建议 70 以内），免得遇到心仪岗位时提示「今日已达上限」。
+        </p>
+        <div class="daily-stat" id="dailyStat">今日已投：<b id="dailyCount">0</b> / <span id="dailyLimitLabel">200</span></div>
+      </div>
+      <div class="section">
+        <h3>📊 单次上限（可选）</h3>
+        <input type="number" id="applyMaxPerSession" min="0" max="999" value="0" placeholder="0 = 不限">
+        <span class="unit">个岗位</span>
+        <p class="hint">留空或 0 = 不限数量。仅限制「这一轮」投多少，不跨天累计。</p>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <button class="btn btn-primary" id="btnSave">💾 保存设置</button>
+      <button class="btn btn-danger btn-small" id="btnClearApplied">清空投递记录</button>
+    </footer>
+
+    <div class="toast" id="toast"></div>
+  </div>
+  <script src="../utils/inject-files.js"></script>
+  <script src="../utils/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

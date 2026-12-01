@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "BOSS直聘智能筛选投递",
+  "version": "1.9.0",
+  "description": "一键自动搜索并筛选：搜索词与筛选词分离、求职类型（实习/全职）、工作经验多选（默认排除 1 年以上）、排除外包公司（默认开）、投递间隔自定义（默认 1 秒）、每日投递上限（跨天归零）、已投递历史持久化不重复投递",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://www.zhipin.com/*",
+    "https://zhipin.com/*"
+  ],
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "BOSS筛选投递",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.zhipin.com/*",
+        "https://zhipin.com/*"
+      ],
+      "js": [
+        "utils/storage.js",
+        "content/filter.js",
+        "content/apply.js",
+        "content/jd-scanner.js",
+        "content/detail-apply.js",
+        "content/auto-pilot.js",
+        "content/auto-search.js",
+        "content/content.js",
+        "content/debug.js"
+      ],
+      "css": [
+        "content/inject.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["icons/*"],
+      "matches": ["https://www.zhipin.com/*", "https://zhipin.com/*"]
+    }
+  ]
+}

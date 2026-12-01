@@ -1,0 +1,409 @@
+/* ========== 控制面板样式 ========== */
+#boss-filter-panel {
+  position: fixed;
+  right: 20px;
+  top: 120px;
+  z-index: 99999;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+}
+
+/* 浮动按钮 */
+#bfp-toggle {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #5B8DEF 0%, #4A7DE0 100%);
+  box-shadow: 0 4px 16px rgba(91,141,239,0.4);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: transform 0.3s, box-shadow 0.3s;
+  user-select: none;
+}
+#bfp-toggle:hover {
+  transform: scale(1.1);
+  box-shadow: 0 6px 24px rgba(91,141,239,0.6);
+}
+#bfp-toggle.expanded {
+  border-radius: 16px 16px 0 0;
+}
+.bfp-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+.bfp-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  background: #E74C3C;
+  color: #FFF;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  box-shadow: 0 2px 6px rgba(231,76,60,0.4);
+}
+
+/* 展开面板 */
+.bfp-body {
+  position: absolute;
+  right: 0;
+  top: 44px;
+  width: 260px;
+  background: #FFF;
+  border-radius: 12px 0 12px 12px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.15);
+  overflow: hidden;
+  border: 1px solid #E8ECF1;
+}
+
+.bfp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 14px;
+  background: linear-gradient(135deg, #5B8DEF 0%, #4A7DE0 100%);
+  color: #FFF;
+}
+.bfp-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+.bfp-status {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,0.25);
+}
+
+/* 统计区 */
+.bfp-stats {
+  padding: 8px 14px;
+  background: #F8F9FC;
+  border-bottom: 1px solid #E8ECF1;
+}
+.bfp-stat-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+  font-size: 12px;
+  color: #7F8C8D;
+}
+.bfp-stat-row strong {
+  color: #2C3E50;
+  font-size: 14px;
+}
+
+/* 操作按钮 */
+.bfp-actions {
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bfp-btn {
+  padding: 7px 12px;
+  border: none;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: 0.2s;
+  font-family: inherit;
+}
+.bfp-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.bfp-btn-select {
+  background: #E8F4FD;
+  color: #2980B9;
+}
+.bfp-btn-select:hover:not(:disabled) { background: #D4ECFB; }
+.bfp-btn-deselect {
+  background: #F0F0F0;
+  color: #7F8C8D;
+}
+.bfp-btn-deselect:hover:not(:disabled) { background: #E5E5E5; }
+.bfp-btn-scan {
+  background: #FDF2E9;
+  color: #D35400;
+}
+.bfp-btn-scan:hover:not(:disabled) { background: #FAE5D3; }
+/* 自动投递主按钮：整行、最醒目 */
+.bfp-btn-auto {
+  flex: 1;
+  min-width: 100%;
+  background: linear-gradient(135deg, #8E44AD, #6C3483);
+  color: #FFF;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 12px;
+}
+.bfp-btn-auto:hover:not(:disabled) { box-shadow: 0 3px 12px rgba(142,68,173,0.45); }
+.bfp-stat-auto {
+  border-top: 1px dashed #E0E0E0;
+  padding-top: 6px;
+  margin-top: 2px;
+}
+.bfp-stat-auto strong { color: #8E44AD; }
+
+/* 自动搜索主按钮 */
+.bfp-btn-search {
+  flex: 1;
+  min-width: 100%;
+  background: linear-gradient(135deg, #2E86DE, #1B4F72);
+  color: #FFF;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 12px;
+}
+.bfp-btn-search:hover:not(:disabled) { box-shadow: 0 3px 12px rgba(46,134,222,0.45); }
+.bfp-btn-results {
+  background: #EAF2F8;
+  color: #1B4F72;
+}
+.bfp-btn-results:hover:not(:disabled) { background: #D6EAF8; }
+
+/* ===== 筛选结果浮层 ===== */
+#bfp-results-panel {
+  position: fixed;
+  top: 60px;
+  right: 20px;
+  width: 460px;
+  max-height: calc(100vh - 100px);
+  background: #FFF;
+  border-radius: 12px;
+  box-shadow: 0 8px 40px rgba(0,0,0,0.22);
+  z-index: 2147483646;
+  display: none;
+  flex-direction: column;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+  border: 1px solid #E5E5E5;
+}
+.bfp-res-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; background: #1B4F72; color: #FFF;
+}
+.bfp-res-head-title { font-size: 14px; font-weight: 600; }
+.bfp-res-head-title b { color: #7FD1FF; }
+.bfp-res-close { cursor: pointer; font-size: 16px; opacity: 0.85; padding: 0 4px; }
+.bfp-res-close:hover { opacity: 1; }
+.bfp-res-toolbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 16px; border-bottom: 1px solid #EFEFEF; background: #FAFAFA;
+}
+.bfp-res-btn {
+  border: 1px solid #D5D8DC; background: #FFF; color: #555;
+  border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+}
+.bfp-res-btn:hover { background: #F0F3F4; }
+.bfp-res-tip { margin-left: auto; font-size: 11px; color: #95A5A6; }
+.bfp-res-list { flex: 1; overflow-y: auto; padding: 6px 0; }
+.bfp-res-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 16px; cursor: pointer; border-bottom: 1px solid #F7F7F7;
+}
+.bfp-res-item:hover { background: #F4F9FF; }
+.bfp-res-cb { margin-top: 3px; flex: none; cursor: pointer; }
+.bfp-res-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bfp-res-title {
+  font-size: 13px; color: #222; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bfp-res-salary { margin-left: 6px; font-size: 11px; font-weight: 600; color: #D9534F; }
+.bfp-res-sub { font-size: 11px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bfp-res-kw {
+  flex: none; font-size: 10px; color: #1B4F72; background: #EAF2F8;
+  border-radius: 4px; padding: 2px 6px; margin-top: 2px;
+}
+.bfp-res-empty { padding: 40px 20px; text-align: center; color: #AAA; font-size: 13px; }
+.bfp-res-foot {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; border-top: 1px solid #EFEFEF; background: #FAFAFA;
+}
+.bfp-res-progress { flex: 1; font-size: 11px; color: #888; }
+.bfp-res-apply {
+  flex: none; border: none; border-radius: 8px; cursor: pointer;
+  background: linear-gradient(135deg, #2ECC71, #27AE60);
+  color: #FFF; font-size: 13px; font-weight: 600; padding: 9px 16px;
+}
+.bfp-res-apply:hover:not(:disabled) { box-shadow: 0 3px 12px rgba(46,204,113,0.4); }
+.bfp-res-apply:disabled { opacity: 0.6; cursor: not-allowed; }
+.bfp-btn-apply {
+  flex: 1;
+  min-width: 100%;
+  background: linear-gradient(135deg, #2ECC71, #27AE60);
+  color: #FFF;
+  font-size: 13px;
+}
+.bfp-btn-apply:hover:not(:disabled) { box-shadow: 0 3px 12px rgba(46,204,113,0.4); }
+.bfp-btn-stop {
+  flex: 1;
+  min-width: 100%;
+  background: linear-gradient(135deg, #E74C3C, #C0392B);
+  color: #FFF;
+}
+.bfp-btn-stop:hover { box-shadow: 0 3px 12px rgba(231,76,60,0.4); }
+
+/* 进度条 */
+.bfp-progress {
+  padding: 0 14px 8px;
+}
+.bfp-progress-bar {
+  height: 6px;
+  background: #E8ECF1;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.bfp-progress-fill {
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #2ECC71, #27AE60);
+  transition: width 0.4s ease;
+  border-radius: 3px;
+}
+.bfp-progress-text {
+  text-align: center;
+  font-size: 11px;
+  color: #7F8C8D;
+  margin-top: 4px;
+}
+
+/* 日志区 */
+.bfp-log {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 6px 14px 8px;
+  border-top: 1px solid #E8ECF1;
+  background: #FAFBFC;
+  font-size: 11px;
+}
+.bfp-log-line {
+  padding: 2px 0;
+  line-height: 1.5;
+}
+.bfp-log-info { color: #2C3E50; }
+.bfp-log-success { color: #27AE60; }
+.bfp-log-warn { color: #F39C12; }
+.bfp-log-error { color: #E74C3C; }
+
+/* ========== 岗位卡片样式覆盖 ========== */
+
+/* 匹配卡片的边框高亮 */
+.bfp-matched {
+  border-left: 3px solid #2ECC71 !important;
+  background: linear-gradient(90deg, rgba(46,204,113,0.03) 0%, transparent 20%) !important;
+}
+
+/* 待深度扫描的卡片 — 琥珀色边框 */
+.bfp-pending {
+  border-left: 3px solid #F39C12 !important;
+  background: linear-gradient(90deg, rgba(243,156,18,0.04) 0%, transparent 20%) !important;
+  transition: opacity 0.3s;
+}
+
+/* 不匹配卡片降低对比度 */
+.bfp-hidden {
+  transition: opacity 0.3s;
+}
+
+/* 勾选框 */
+.bfp-checkbox {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 2px solid #CCC;
+  background: #FFF;
+  cursor: pointer;
+  z-index: 10;
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bfp-checkbox:hover {
+  border-color: #5B8DEF;
+  box-shadow: 0 0 0 3px rgba(91,141,239,0.15);
+}
+.bfp-checkbox.checked {
+  background: #5B8DEF;
+  border-color: #5B8DEF;
+}
+.bfp-checkbox.checked::after {
+  content: '✓';
+  color: #FFF;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* HR活跃度标签 */
+.bfp-hr-badge {
+  position: absolute;
+  bottom: 8px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 10px;
+  color: #FFF;
+  font-weight: 600;
+  z-index: 10;
+  letter-spacing: 0.5px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+}
+
+/* ========== 调试条 (始终可见) ========== */
+#boss-debug-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 100000;
+  font-family: "Courier New", Consolas, monospace;
+}
+.bfp-debug-bar {
+  background: rgba(30, 30, 40, 0.95);
+  color: #EEE;
+  padding: 6px 16px;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.bfp-debug-status {
+  font-weight: 700;
+  color: #2ECC71;
+}
+.bfp-debug-state {
+  color: #BDC3C7;
+  white-space: nowrap;
+}
+.bfp-debug-log {
+  flex: 1;
+  color: #8AB4F8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bfp-debug-warn {
+  color: #F39C12 !important;
+  font-weight: 700;
+}
+.bfp-debug-error {
+  color: #E74C3C !important;
+  font-weight: 700;
+}

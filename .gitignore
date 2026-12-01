@@ -1,0 +1,49 @@
+# ============================================================
+# 个人使用痕迹 —— 不随仓库分发
+# ============================================================
+
+# 真实 BOSS 页面截图（含账号昵称、真实公司、聊天界面）
+test/*.png
+
+# 真实列表 / 详情页快照（含真实岗位与公司名）
+test/real-list-snapshot.html
+test/real-dom.json
+test/real-card.html
+test/current-jobs.json
+
+# 从浏览器抓的 storage dump
+test/_tm-*.json
+
+# 个人求职配置回放（含真实的排除公司名单）
+test/verify-user-config.js
+
+# ============================================================
+# 本机工具 / 一次性实验脚本
+# 依赖本机 Edge 安装路径、私有 profile、绝对路径，换台机器就跑不了
+# ============================================================
+test/tm-*.js
+test/tm-*.py
+test/*-probe.js
+test/probe-*.js
+test/e2e-*.js
+test/exp-*.js
+test/launch-edge-shot.js
+test/gate-*.js
+test/devmode-experiment.js
+test/ext-switch-check.js
+test/repro-blocked.js
+test/grab-corner.py
+test/list-windows.py
+
+# 本机排障工具（含浏览器配置备份，可能带账号信息）
+tools/
+
+# ============================================================
+# 临时文件 / 依赖
+# ============================================================
+.tmp-*/
+*.tmp-profile
+node_modules/
+*.log
+.DS_Store
+Thumbs.db

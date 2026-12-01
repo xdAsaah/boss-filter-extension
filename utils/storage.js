@@ -1,0 +1,580 @@
+/**
+ * BOSS直聘插件 — 配置持久化模块
+ *
+ * 存储分工（重要，别搞混）：
+ *   · chrome.storage.sync  —— **只存配置**（设置面板里那些开关和数值）
+ *     sync 的配额很紧：单 item 8KB、总量 100KB、还有写频率限制，
+ *     所以「已投递历史」这类会无限增长的数据绝不能放这儿（见下）。
+ *   · chrome.storage.local —— **存数据**：已投递/已沟通历史、每日计数
+ *     local 配额大得多（默认 10MB，unlimitedStorage 后不限），
+ *     且写失败不占 sync 配额，不会因为历史涨大而把配置一起写坏。
+ *
+ * 为什么要把 appliedJobs 从 sync 挪到 local：
+ *   旧实现在 sync 里存 appliedJobs，并且只保留最近 1000 条。
+ *   两个后果：
+ *     1. 聊过 1000+ 之后，最早的记录被 splice 丢掉 → 那些岗位会被**重复投递**
+ *     2. 1000 条 jobId 逼近 sync 单 item 8KB 上限，超了会**静默写失败** → 去重记录丢失
+ *   现在历史放 local 且不再截断，上面两个洞一起堵上。
+ */
+const Storage = {
+  /** local 里存「数据」的 key */
+  DATA_KEY: 'bossData',
+
+  // 默认配置
+  DEFAULTS: {
+    enabled: true,
+    // 用于在 BOSS 上「搜索」的关键词（插件会真的拿这些词去搜）
+    // 留空时退化为用 keywords.include 当搜索词
+    searchKeywords: [],
+    // 关键词筛选（用于过滤岗位：卡片文本 + 完整 JD）
+    keywords: {
+      mode: 'or',        // 'and' | 'or'
+      include: [],       // 必须包含的关键词
+      exclude: []        // 排除的关键词
+    },
+    // 求职类型（岗位本身的性质，不该混进关键词里）
+    jobType: {
+      enabled: false,
+      value: 'intern'    // 'intern' 实习 | 'fulltime' 全职
+    },
+    // 工作经验（BOSS 真实档位，可多选）
+    //   档位表见下方 EXPERIENCE_LEVELS（由 test/exp-probe.js 实测得出）
+    //   默认只保留「无经验要求或 1 年以内」→ 排除 1-3年 及以上
+    experience: {
+      enabled: true,
+      values: ['101', '108', '102', '103']   // 经验不限 / 在校生 / 应届生 / 1年以内
+    },
+    // 排除公司（匹配公司名，模糊包含）
+    companyBlacklist: [],
+    // 排除外包 / 人力中介公司（默认开）
+    //   命中规则见下方 OUTSOURCING_* 两张表：特征词 + 知名外包公司名单
+    excludeOutsourcing: true,
+    // 已沟通过滤：搜索推荐很容易反复推同一批岗位，默认剔掉聊过的
+    skipContacted: true,        // 用本地投递记录排除已沟通岗位（零成本，默认开）
+    checkDetailApplied: false,  // 额外逐条拉详情页确认「已沟通」（能覆盖手动聊过的，但慢）
+    // HR活跃度（默认关闭：列表页拿不到活跃度文字时容易误杀整页岗位）
+    hrActivity: {
+      enabled: false,
+      minLevel: 'today'  // 'today' | 'three_days' | 'week' | 'any'
+    },
+    // 工作地点
+    location: {
+      enabled: false,
+      cities: [],        // ['北京', '上海', ...]
+      districts: []      // ['朝阳区', '浦东新区', ...]
+    },
+    // 薪资：日薪 / 月薪两套阈值分开存，切换单位不会互相覆盖
+    salary: {
+      enabled: false,
+      unit: 'auto',            // 'auto'（跟随求职类型）| 'day'（元/天）| 'month'（K/月）
+      day:   { min: 100, max: 400 },   // 实习日薪，单位：元/天
+      month: { min: 0,   max: 100 }    // 全职月薪，单位：K/月
+    },
+    // 投递设置
+    apply: {
+      greeting: '您好，我对该岗位很感兴趣，期待进一步沟通。',
+      // 投递间隔(秒)。默认 1 秒 —— 用户要求更快。
+      // ⚠️ 间隔越短、越固定，越像脚本。1 秒是「能接受的下限」，
+      //    风控靠每日上限 + BOSS 自己的次数限制兜底。
+      intervalMin: 1,   // 最小值
+      intervalMax: 1,   // 最大值（设成和 min 一样 = 固定间隔）
+      // 单次最大投递数。0 = 不限：节奏完全交给间隔控制。
+      maxPerSession: 0,
+      // 每日投递上限（按本地日期，跨天自动归零）。0 = 不限。
+      // ★ 与 maxPerSession 的区别：maxPerSession 是「这一轮跑多少」，
+      //   关掉面板再点一次就重置；dailyLimit 是「今天一共投多少」，
+      //   跨天才会重置 —— 这才是能真正兜住 BOSS 每日沟通额度的那道闸。
+      //   公开资料：BOSS 免费账号约 40-100 沟通/天，会员 50-200；次日 0 点重置。
+      dailyLimit: 200
+    },
+    // 统计（totalApplied 是历史累计；今日计数在 local 的 DATA_KEY 里）
+    stats: {
+      totalFiltered: 0,
+      totalApplied: 0,
+      lastUsed: null
+    }
+  },
+
+  async get(keys) {
+    return new Promise((resolve) => {
+      chrome.storage.sync.get(keys, (result) => {
+        resolve(result);
+      });
+    });
+  },
+
+  async set(items) {
+    return new Promise((resolve) => {
+      chrome.storage.sync.set(items, resolve);
+    });
+  },
+
+  // ==================== chrome.storage.local（数据层） ====================
+  //
+  // 与配置分开：这里的东西会随使用无限增长，必须放 local。
+
+  _localGet(keys) {
+    return new Promise((resolve) => {
+      try { chrome.storage.local.get(keys, (r) => resolve(r || {})); }
+      catch (e) { resolve({}); }
+    });
+  },
+
+  _localSet(obj) {
+    return new Promise((resolve) => {
+      try { chrome.storage.local.set(obj, () => resolve(true)); }
+      catch (e) { resolve(false); }
+    });
+  },
+
+  /** 读出整个数据对象（已投递历史 + 每日计数） */
+  async getData() {
+    const st = await this._localGet([this.DATA_KEY]);
+    const d = st[this.DATA_KEY] || {};
+    return {
+      appliedJobs: Array.isArray(d.appliedJobs) ? d.appliedJobs : [],
+      daily: (d.daily && typeof d.daily === 'object') ? d.daily : { date: '', count: 0 },
+      ...d,
+    };
+  },
+
+  async setData(patch) {
+    const cur = await this.getData();
+    const next = { ...cur, ...patch };
+    return await this._localSet({ [this.DATA_KEY]: next });
+  },
+
+  /** 本地日期 YYYY-MM-DD（按用户所在时区，不用 UTC —— 否则晚上投的会算到第二天） */
+  today() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  },
+
+  /**
+   * 今日已投递数 —— **跨天自动归零**
+   *
+   * 之前面板上的「今日投递」读的是 stats.totalApplied（历史累计，永不重置），
+   * 标签和数字对不上。现在有了独立的每日计数，日期一变就归零。
+   *
+   * @param {object} [data] 可传入已读好的 data，省一次 IO
+   */
+  async getDailyCount(data) {
+    const d = data || await this.getData();
+    const today = this.today();
+    if (!d.daily || d.daily.date !== today) {
+      // 跨天了（或从没记过）→ 归零并落盘
+      await this.setData({ daily: { date: today, count: 0 } });
+      return 0;
+    }
+    return Number(d.daily.count) || 0;
+  },
+
+  /** 原子地给今日计数 +1，返回新值 */
+  async bumpDailyCount() {
+    const d = await this.getData();
+    const today = this.today();
+    const cur = (d.daily && d.daily.date === today) ? (Number(d.daily.count) || 0) : 0;
+    const next = cur + 1;
+    await this.setData({ daily: { date: today, count: next } });
+    return next;
+  },
+
+  /** 配置版本号，用于一次性迁移 */
+  SCHEMA: 9,
+
+  /** 获取完整配置（合并默认值 + 必要的迁移） */
+  async getConfig() {
+    const raw = (await this.get(null)) || {};
+    const config = deepMerge(this.DEFAULTS, raw);
+    if (raw._schema !== this.SCHEMA) {
+      return await this._migrate(config, raw);
+    }
+    // 每次读取都清洗一遍：脏的 experience 编码绝不能流到 URL 构造器。
+    // （迁移只在 schema 变化时跑一次，挡不住后续被写进来的坏值）
+    this.sanitizeExperience(config);
+    if (typeof config.excludeOutsourcing !== 'boolean') {
+      config.excludeOutsourcing = this.DEFAULTS.excludeOutsourcing;
+    }
+    return config;
+  },
+
+  /**
+   * 清洗 experience 配置 —— 就地修正，保证 values 只含白名单编码。
+   * @returns {boolean} 是否有改动
+   */
+  sanitizeExperience(config) {
+    if (!config) return false;
+    if (!config.experience || typeof config.experience !== 'object') {
+      config.experience = {
+        enabled: this.DEFAULTS.experience.enabled,
+        values: this.DEFAULTS.experience.values.slice(),
+      };
+      return true;
+    }
+    let changed = false;
+    if (typeof config.experience.enabled !== 'boolean') {
+      config.experience.enabled = this.DEFAULTS.experience.enabled;
+      changed = true;
+    }
+    if (!Array.isArray(config.experience.values)) {
+      config.experience.values = this.DEFAULTS.experience.values.slice();
+      return true;
+    }
+    // 去重 + 只留白名单编码
+    const cleaned = [...new Set(config.experience.values.filter(v => EXPERIENCE_ORDER.includes(v)))];
+    if (cleaned.length !== config.experience.values.length) {
+      config.experience.values = cleaned;
+      changed = true;
+    }
+    return changed;
+  },
+
+  /**
+   * 一次性配置迁移
+   * v1 → v2：「实习 / 全职」这类**岗位类型词**以前被塞在关键词里，
+   *         会被当成 JD 关键词去匹配（结果是把非实习岗位也当成命中）。
+   *         现在抽出来变成独立的「求职类型」筛选条件。
+   * v2 → v3：薪资筛选从「只有一个 K/月 区间」拆成
+   *         「日薪（元/天，实习）/ 月薪（K/月，全职）」两套独立阈值，
+   *         旧的 min/max 语义是 K/月 → 搬进 month。
+   * v3 → v4：单次投递上限的默认值 50 → 0（0 = 不限）。
+   *         用户明确表示：已有 3-6 秒随机间隔，数量上限是多余的。
+   *         只在值仍停留在历史默认值 50 时迁移，用户自己改过的其它值保持不动。
+   * v4 → v5：新增「工作经验」多选筛选，默认只保留「无经验要求 / 1年以内」
+   *         （即排除 1-3年 及以上）。旧配置没有这个字段 → 补上默认值。
+   * v5 → v6：appliedJobs 从 sync 搬到 local；新增 apply.dailyLimit。
+   * v6 → v7：工作经验编码从两位（01/08/02…）修正为 BOSS 真实的三位
+   *         （101/108/102…）。★ 这是 bug 修复：两位码拼进 URL 是无效值，
+   *         会让 BOSS 返回 0 条岗位，表现为「一个岗都不显示」。
+   * v7 → v8：投递间隔默认值 3-6 秒 → 1 秒（用户要求更快）。
+   * v8 → v9：新增「排除外包公司」（默认开）；投递间隔改为单个数值
+   *         （UI 只让用户填一个数，内部仍存 intervalMin/Max 以保持兼容）。
+   */
+  async _migrate(config, raw) {
+    const TYPE_WORDS = {
+      intern: ['实习', '实习生', '暑期实习', '日常实习', '校招', '应届生'],
+      fulltime: ['全职', '正式员工'],
+    };
+    let changed = false;
+
+    const include = (config.keywords.include || []).map(s => String(s).trim()).filter(Boolean);
+    if (include.length > 0) {
+      const kept = [];
+      for (const kw of include) {
+        let matchedType = null;
+        for (const [type, words] of Object.entries(TYPE_WORDS)) {
+          if (words.includes(kw)) { matchedType = type; break; }
+        }
+        if (matchedType) {
+          if (!config.jobType || !config.jobType.enabled) {
+            config.jobType = { enabled: true, value: matchedType };
+          }
+          changed = true;
+        } else {
+          kept.push(kw);
+        }
+      }
+      if (changed) config.keywords.include = kept;
+    }
+
+    // 搜索关键词：优先用「去掉类型词后剩下的」，空了再退回原始列表
+    if (!config.searchKeywords || config.searchKeywords.length === 0) {
+      const kept = (config.keywords.include || []).filter(Boolean);
+      const original = ((raw.keywords && raw.keywords.include) || []).filter(Boolean);
+      config.searchKeywords = kept.length ? kept : original;
+    }
+
+    // v2 → v3：薪资阈值拆成「日薪 / 月薪」两套
+    const rawSalary = (raw && raw.salary) || {};
+    if (rawSalary.day === undefined && rawSalary.month === undefined) {
+      // 旧结构 { min, max } 的语义是 K/月
+      config.salary.month = {
+        min: Number(rawSalary.min) || 0,
+        max: rawSalary.max === undefined ? 100 : Number(rawSalary.max) || 0,
+      };
+      changed = true;
+    }
+    // 清掉扁平字段，避免两套结构同时存在时产生歧义
+    delete config.salary.min;
+    delete config.salary.max;
+    if (!config.salary.unit) config.salary.unit = 'auto';
+    if (typeof config.skipContacted !== 'boolean') config.skipContacted = true;
+    if (typeof config.checkDetailApplied !== 'boolean') config.checkDetailApplied = false;
+
+    // v3 → v4：单次投递上限 —— 默认值 50 → 0（不限）
+    if (!config.apply) config.apply = {};
+    if (Number(config.apply.maxPerSession) === 50) {
+      config.apply.maxPerSession = 0;   // 仍是历史默认值 → 跟随新默认「不限」
+      changed = true;
+    }
+    if (!(Number(config.apply.maxPerSession) >= 0)) {
+      config.apply.maxPerSession = 0;   // NaN / 负数 → 归零（不限）
+      changed = true;
+    }
+
+    // v6 → v7：把旧的两位经验码（'01'…）修正成 BOSS 真实的三位码（'101'…）。
+    // ★ 必须在 sanitizeExperience 之前做 —— 否则两位码会被当成脏值直接滤掉，
+    //   用户的勾选就被清空了（虽然「空 = 不筛」不会误杀，但丢了设置）。
+    if (config.experience && Array.isArray(config.experience.values)) {
+      const fixed = config.experience.values.map(v => EXPERIENCE_CODE_V6[v] || v);
+      if (fixed.join(',') !== config.experience.values.join(',')) {
+        config.experience.values = fixed;
+        changed = true;
+      }
+    }
+
+    // v4 → v5：工作经验多选。旧配置没有该字段 → 用默认值补齐。
+    // 清洗逻辑复用 sanitizeExperience，避免两处规则漂移。
+    if (this.sanitizeExperience(config)) changed = true;
+
+    // v5 → v6：
+    //   a) appliedJobs 从 sync 搬到 local 的 DATA_KEY（sync 配额撑不住长历史）
+    //   b) 新增 apply.dailyLimit（默认 200）
+    const legacyJobs = Array.isArray(config.appliedJobs) ? config.appliedJobs : [];
+    if (legacyJobs.length > 0 || 'appliedJobs' in config) {
+      const data = await this.getData();
+      // 合并：local 里已有的 + 从 sync 搬来的，去重
+      const merged = [...new Set([...(data.appliedJobs || []), ...legacyJobs])];
+      await this.setData({ appliedJobs: merged });
+      changed = true;
+    }
+    delete config.appliedJobs;   // 从 sync 配置里彻底移除
+
+    if (!(Number(config.apply.dailyLimit) >= 0)) {
+      config.apply.dailyLimit = this.DEFAULTS.apply.dailyLimit;
+      changed = true;
+    }
+
+    // v7 → v8：投递间隔默认值 3-6 秒 → 1 秒（用户要求更快）。
+    //   只在值仍停留在历史默认「3 / 6」时迁移；用户手动调过的其它值保持不动。
+    if (Number(config.apply.intervalMin) === 3 && Number(config.apply.intervalMax) === 6) {
+      config.apply.intervalMin = this.DEFAULTS.apply.intervalMin;
+      config.apply.intervalMax = this.DEFAULTS.apply.intervalMax;
+      changed = true;
+    }
+    // 兜底：非法值归到默认
+    if (!(Number(config.apply.intervalMin) > 0)) {
+      config.apply.intervalMin = this.DEFAULTS.apply.intervalMin;
+      changed = true;
+    }
+    if (!(Number(config.apply.intervalMax) >= Number(config.apply.intervalMin))) {
+      config.apply.intervalMax = Math.max(Number(config.apply.intervalMin) || 1, this.DEFAULTS.apply.intervalMax);
+      changed = true;
+    }
+
+    // v8 → v9：新增「排除外包公司」（默认开）
+    if (typeof config.excludeOutsourcing !== 'boolean') {
+      config.excludeOutsourcing = this.DEFAULTS.excludeOutsourcing;
+      changed = true;
+    }
+
+    config._schema = this.SCHEMA;
+    try { await this.set(config); } catch (e) { /* 写失败不影响本次使用 */ }
+    return config;
+  },
+
+  /** 更新配置部分字段 */
+  async updateConfig(partial) {
+    const current = await this.getConfig();
+    const merged = deepMerge(current, partial);
+    await this.set(merged);
+    return merged;
+  },
+
+  /**
+   * 记一条「已沟通过」岗位
+   *
+   * 这个列表同时承担两个职责：
+   *   1. 投递去重（不要再投一遍）
+   *   2. 搜索推荐去重 —— 已沟通过的岗位不该再出现在筛选结果里
+   *      （BOSS 的搜索推荐很容易反复推同一批岗位）
+   *
+   * ★ 存在 chrome.storage.local，**不再截断**。
+   *   旧实现在 sync 里只留 1000 条，聊多了早期记录会被丢掉 → 重复投递。
+   *
+   * @param {string} jobId
+   * @param {boolean} countStat 是否计入统计。
+   *        插件真的投成功 → true（同时 +1 每日计数）；
+   *        只是详情页复核发现「早就聊过了」→ false（没投递，不该刷统计）
+   */
+  async addAppliedJob(jobId, countStat = true) {
+    if (!jobId) return { added: false };
+    const data = await this.getData();
+    const list = data.appliedJobs || [];
+    if (list.includes(jobId)) return { added: false };   // 幂等：重复记不报错也不加计数
+
+    list.push(jobId);
+
+    const patch = { appliedJobs: list };
+    if (countStat) {
+      // 今日计数 +1（跨天已在 getDailyCount/bumpDailyCount 里保证正确）
+      const today = this.today();
+      const cur = (data.daily && data.daily.date === today) ? (Number(data.daily.count) || 0) : 0;
+      patch.daily = { date: today, count: cur + 1 };
+    }
+    await this.setData(patch);
+
+    // 历史累计统计仍在 sync 的配置里（只是个数字，不会涨大）
+    if (countStat) {
+      try {
+        const config = await this.getConfig();
+        config.stats.totalApplied = (config.stats.totalApplied || 0) + 1;
+        config.stats.lastUsed = Date.now();
+        await this.set({ stats: config.stats });
+      } catch (e) { /* 统计写失败不影响去重 */ }
+    }
+    return { added: true };
+  },
+
+  /** 检查是否已投递 / 已沟通 */
+  async isApplied(jobId) {
+    if (!jobId) return false;
+    const data = await this.getData();
+    return (data.appliedJobs || []).includes(jobId);
+  },
+
+  /** 批量查询：一次 IO 判一批 jobId，避免逐个读 storage */
+  async filterApplied(jobIds) {
+    const data = await this.getData();
+    const set = new Set(data.appliedJobs || []);
+    return (jobIds || []).filter(id => set.has(id));
+  },
+
+  /**
+   * 撤销一条「已投递」占坑（只用于**明确失败**的场景）
+   *
+   * 背景：投递是「先占坑再投」的（见 auto-pilot.js）。只有确认会话没建立
+   * （比如根本没找到「立即沟通」按钮）才回滚；超时这种结果不明的**不能回滚**，
+   * 否则就会重复投递。
+   *
+   * @param {string} jobId
+   * @param {boolean} countStat 是否同时把统计与每日计数 -1
+   */
+  async unmarkAppliedJob(jobId, countStat = true) {
+    if (!jobId) return { removed: false };
+    const data = await this.getData();
+    const list = data.appliedJobs || [];
+    const idx = list.indexOf(jobId);
+    if (idx < 0) return { removed: false };
+
+    list.splice(idx, 1);
+    const patch = { appliedJobs: list };
+    if (countStat) {
+      const today = this.today();
+      if (data.daily && data.daily.date === today) {
+        patch.daily = { date: today, count: Math.max(0, (Number(data.daily.count) || 0) - 1) };
+      }
+    }
+    await this.setData(patch);
+
+    if (countStat) {
+      try {
+        const config = await this.getConfig();
+        config.stats.totalApplied = Math.max(0, (config.stats.totalApplied || 0) - 1);
+        await this.set({ stats: config.stats });
+      } catch (e) { /* 忽略 */ }
+    }
+    return { removed: true };
+  },
+
+  /** 取全部历史（给「清空记录」和迁移用） */
+  async getAppliedJobs() {
+    return (await this.getData()).appliedJobs || [];
+  },
+
+  /** 清空已投递/已沟通历史（今日计数一并归零） */
+  async clearAppliedJobs() {
+    return await this.setData({
+      appliedJobs: [],
+      daily: { date: this.today(), count: 0 },
+    });
+  }
+};
+
+/**
+ * BOSS「工作经验」筛选档位 —— 真实页面实测（test/exp-probe.js）
+ *
+ * 顺序即 BOSS 筛选栏的显示顺序，code 是**服务端 experience 参数的真实值**。
+ * 实测编码：101=经验不限 102=应届生 103=1年以内 104=1-3年
+ *          105=3-5年   106=5-10年 107=10年以上 108=在校生
+ *
+ * ⚠️ 这三个数字容易踩坑：URL 里必须拼 `experience=101`，
+ *    拼成 `experience=01` 是无效值，BOSS 会返回 **0 条岗位**。
+ *
+ * minYears = 该档位的**区间下界**（年）。null 表示「无经验要求」。
+ * 「排除 1 年以上」的判定就基于它：minYears >= 1 的档位被排除，
+ * 即 1-3年(1) / 3-5年(3) / 5-10年(5) / 10年以上(10) 全部排除。
+ */
+const EXPERIENCE_LEVELS = [
+  { code: '101', label: '经验不限', minYears: null },
+  { code: '108', label: '在校生',   minYears: null },
+  { code: '102', label: '应届生',   minYears: null },
+  { code: '103', label: '1年以内',  minYears: 0 },
+  { code: '104', label: '1-3年',    minYears: 1 },
+  { code: '105', label: '3-5年',    minYears: 3 },
+  { code: '106', label: '5-10年',   minYears: 5 },
+  { code: '107', label: '10年以上', minYears: 10 },
+];
+
+/** 只允许这些编码进入配置 / URL，防脏值 */
+const EXPERIENCE_ORDER = EXPERIENCE_LEVELS.map(l => l.code);
+
+/** 编码 → 档位定义 */
+const EXPERIENCE_BY_CODE = EXPERIENCE_LEVELS.reduce((m, l) => (m[l.code] = l, m), {});
+
+/** 默认保留的档位：无经验要求 + 1年以内（即排除 1-3年 及以上） */
+const EXPERIENCE_DEFAULT = EXPERIENCE_LEVELS.filter(l => l.minYears === null || l.minYears < 1).map(l => l.code);
+
+/**
+ * 旧版两位码 → 真实三位码
+ * v6 及以前把 code 写成 '01'/'08'/'02'…，直接拼进 URL 是无效值，
+ * 会让 BOSS 返回 0 条岗位（「一个岗都不显示」就是这个原因）。
+ * 规律：三位码 = '1' + 两位码。
+ */
+const EXPERIENCE_CODE_V6 = { '01': '101', '08': '108', '02': '102', '03': '103',
+  '04': '104', '05': '105', '06': '106', '07': '107' };
+
+/**
+ * 外包 / 人力中介公司的识别依据（默认开启「排除外包公司」时生效）
+ *
+ * 判定很保守：**只匹配公司名**，命中任意一项即淘汰。
+ * 宁可漏掉几个外包，也不要误杀正经公司 —— 所以不用「信息」「科技」
+ * 这类过于宽泛的词，只保留明确指向外包 / 人力派遣的字眼。
+ */
+const OUTSOURCING_PATTERNS = [
+  '外包', '劳务', '派遣', '猎头', '中介',
+  '人力资源', '人力服务', '人才服务', '人力资本',
+  'BPO', 'RPO', '人力外包', '劳务派遣',
+];
+
+/**
+ * 知名外包 / 人力外包公司（公司名包含即命中）
+ *
+ * 这些公司常年大批量外派到甲方驻场，岗位描述往往和实际工作不符，
+ * 是求职者最常想过滤掉的一类。名单不追求完整，覆盖最常见的即可。
+ */
+const OUTSOURCING_COMPANIES = [
+  '中软国际', '中软', '软通动力', '软通', '文思海辉', '文思', '博彦',
+  '法本', '佰钧成', '中电金信', '神州数码', '亚信', '纬创', '润和',
+  '中科软', '亿达信息', '新致软件', '宝信', '东软', '太极股份',
+  '德科', '任仕达', '上海外服', 'FESCO', '易才', '科锐',
+];
+
+/** 简单深合并 */
+function deepMerge(target, source) {
+  const result = { ...target };
+  for (const key in source) {
+    if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
+      result[key] = deepMerge(target[key] || {}, source[key]);
+    } else {
+      result[key] = source[key];
+    }
+  }
+  return result;
+}
+
+// 同时暴露到 window 供 content script 使用
+if (typeof window !== 'undefined') {
+  window.BossStorage = Storage;
+}

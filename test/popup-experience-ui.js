@@ -1,0 +1,174 @@
+/**
+ * 打开真实 popup.html，验证「工作经验」多选 UI 的渲染与读写
+ * 用 JSDOM 模拟 chrome.storage，跑真实的 popup.js
+ */
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { JSDOM } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..');
+const HTML = fs.readFileSync(path.join(ROOT, 'popup', 'popup.html'), 'utf8');
+const STORAGE_JS = fs.readFileSync(path.join(ROOT, 'utils', 'storage.js'), 'utf8');
+const POPUP_JS = fs.readFileSync(path.join(ROOT, 'popup', 'popup.js'), 'utf8');
+
+let passed = 0, failed = 0;
+function assert(cond, label, detail) {
+  if (cond) { passed++; console.log('  \x1b[32m✓\x1b[0m ' + label); }
+  else { failed++; console.log('  \x1b[31m✗ ' + label + '\x1b[0m' + (detail ? '  → ' + detail : '')); }
+}
+
+(async () => {
+  const store = {
+    _schema: 6,
+    enabled: true,
+    searchKeywords: ['agent'],
+    keywords: { mode: 'or', include: [], exclude: [] },
+    jobType: { enabled: true, value: 'intern' },
+    companyBlacklist: ['外包'],
+    experience: { enabled: true, values: ['101', '108', '102', '103'] },
+    salary: { enabled: false, unit: 'auto', day: { min: 100, max: 400 }, month: { min: 0, max: 100 } },
+    apply: { greeting: 'hi', intervalMin: 3, intervalMax: 6, maxPerSession: 0, dailyLimit: 200 },
+    stats: { totalFiltered: 0, totalApplied: 0, lastUsed: null },
+  };
+  // 已投递历史与今日计数在 local（数据层）。date 留空 → getDailyCount 会视作跨天归零。
+  const localStore = { bossData: { appliedJobs: ['J1', 'J2', 'J3'], daily: { date: '', count: 3 } } };
+
+  const dom = new JSDOM(HTML, {
+    runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://www.zhipin.com/',
+  });
+  const w = dom.window;
+  w.console.log = () => {}; w.console.warn = () => {}; w.console.error = () => {};
+
+  w.chrome = {
+    storage: {
+      sync: {
+        get: (k, cb) => cb(k === null ? { ...store } : Object.fromEntries(
+          [].concat(k).filter(x => x in store).map(x => [x, store[x]]))),
+        set: (o, cb) => { Object.assign(store, o); cb && cb(); },
+      },
+      local: {
+        get: (k, cb) => cb(k === null ? { ...localStore } : Object.fromEntries(
+          [].concat(k).filter(x => x in localStore).map(x => [x, localStore[x]]))),
+        set: (o, cb) => { Object.assign(localStore, o); cb && cb(); },
+      },
+    },
+    tabs: { query: (q, cb) => cb([]), sendMessage: () => {} },
+    permissions: { request: async () => true },
+    scripting: { executeScript: async () => [{ result: {} }], insertCSS: async () => {} },
+    runtime: { getManifest: () => ({ version: '1.5.2' }) },
+  };
+  w.self = w;
+
+  const ctx = dom.getInternalVMContext();
+  vm.runInContext(STORAGE_JS, ctx, { filename: 'storage.js' });
+  vm.runInContext(POPUP_JS, ctx, { filename: 'popup.js' });
+
+  // 触发 DOMContentLoaded（popup.js 的入口）
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  await new Promise(r => setTimeout(r, 400));
+
+  const doc = w.document;
+  const box = doc.getElementById('experienceBox');
+
+  console.log('\n【UI】工作经验多选渲染');
+  assert(!!box, '存在 #experienceBox 容器');
+  const labels = [...box.querySelectorAll('label')];
+  assert(labels.length === 8, '渲染出 8 个档位', String(labels.length));
+
+  const texts = labels.map(l => l.querySelector('span').textContent);
+  assert(texts.join(',') === '经验不限,在校生,应届生,1年以内,1-3年,3-5年,5-10年,10年以上',
+    '档位文案与 BOSS 一致', texts.join(','));
+
+  const checked = labels.filter(l => l.querySelector('input').checked).map(l => l.querySelector('span').textContent);
+  assert(checked.join(',') === '经验不限,在校生,应届生,1年以内',
+    '默认勾选 = 无经验要求 + 1年以内', checked.join(','));
+
+  const onCount = labels.filter(l => l.classList.contains('on')).length;
+  assert(onCount === 4, '选中项带 .on 高亮类', String(onCount));
+
+  assert(doc.getElementById('toggleExperience').checked === true, '总开关默认开启');
+
+  const badge = labels[4].querySelector('.exp-min');
+  assert(badge && badge.textContent === '≥1年', '1-3年 标出下界 ≥1年', badge && badge.textContent);
+
+  console.log('\n【UI】快捷按钮');
+  doc.getElementById('expAll').click();
+  await new Promise(r => setTimeout(r, 60));
+  assert([...box.querySelectorAll('input')].filter(c => c.checked).length === 8, '「全选」→ 8 个全勾');
+
+  doc.getElementById('expNone').click();
+  await new Promise(r => setTimeout(r, 60));
+  assert([...box.querySelectorAll('input')].filter(c => c.checked).length === 0, '「全不选」→ 0 个勾选');
+  assert(/一个档位都没勾/.test(doc.getElementById('experienceHint').textContent), '全不选时给出警示', doc.getElementById('experienceHint').textContent);
+
+  doc.getElementById('expDefault').click();
+  await new Promise(r => setTimeout(r, 60));
+  const back = [...box.querySelectorAll('input')].filter(c => c.checked).map(c => c.value);
+  assert(back.join(',') === '101,108,102,103', '「排除 1 年以上」→ 回到默认 4 档', back.join(','));
+
+  console.log('\n【UI】保存回 storage');
+  // 改成只留「经验不限」+「1-3年」
+  [...box.querySelectorAll('label')].forEach(l => {
+    const cb = l.querySelector('input');
+    const want = cb.value === '101' || cb.value === '104';
+    if (cb.checked !== want) { cb.checked = want; cb.dispatchEvent(new w.Event('change')); }
+  });
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 400));
+
+  assert(store.experience !== undefined, '保存后 store 里有 experience');
+  assert(store.experience.values.join(',') === '101,104', '保存的档位 = 101,104', store.experience.values.join(','));
+  assert(store.experience.enabled === true, '开关状态一并保存');
+  assert(store.companyBlacklist.join(',') === '外包', '其它配置未被破坏');
+
+  assert(store.apply.dailyLimit === 200, '每日上限默认 200 被保存', String(store.apply.dailyLimit));
+
+  console.log('\n【UI】每日上限');
+  const dailyInput = doc.getElementById('applyDailyLimit');
+  assert(!!dailyInput, '存在「每日上限」输入框');
+  assert(dailyInput.value === '200', '读配置回填 200', dailyInput.value);
+  assert(doc.getElementById('dailyLimitLabel').textContent === '200', '右侧标签显示 200');
+  dailyInput.value = '50';
+  dailyInput.dispatchEvent(new w.Event('input'));
+  await new Promise(r => setTimeout(r, 80));
+  assert(doc.getElementById('dailyLimitLabel').textContent === '50', '改值后标签实时跟随', doc.getElementById('dailyLimitLabel').textContent);
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.apply.dailyLimit === 50, '每日上限改动被保存', String(store.apply.dailyLimit));
+
+  console.log('\n【UI】排除外包公司');
+  const outCb = doc.getElementById('toggleExcludeOutsourcing');
+  assert(!!outCb, '存在「排除外包公司」勾选项');
+  assert(outCb.checked === true, '默认勾选（推荐开启）');
+  assert(store.excludeOutsourcing === true, '保存后配置里 excludeOutsourcing = true',
+    String(store.excludeOutsourcing));
+  outCb.checked = false;
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.excludeOutsourcing === false, '取消勾选后被保存为 false', String(store.excludeOutsourcing));
+
+  console.log('\n【UI】投递间隔（单输入框）');
+  const iv = doc.getElementById('applyInterval');
+  assert(!!iv, '存在「投递间隔」输入框');
+  assert(!doc.getElementById('applyIntervalMin'), '旧的「最小」输入框已移除');
+  assert(!doc.getElementById('applyIntervalMax'), '旧的「最大」输入框已移除');
+  iv.value = '7';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.apply.intervalMin === 7 && store.apply.intervalMax === 7,
+    '填 7 秒 → 保存为固定 7-7', `${store.apply.intervalMin}-${store.apply.intervalMax}`);
+
+  // 空值 / 0 → 回到默认 1 秒
+  iv.value = '';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.apply.intervalMin === 1 && store.apply.intervalMax === 1,
+    '清空 → 回到默认 1 秒', `${store.apply.intervalMin}-${store.apply.intervalMax}`);
+
+  console.log('\n' + '-'.repeat(56));
+  console.log(failed === 0
+    ? `\x1b[32mpopup UI 测试: ${passed} 通过, 0 失败\x1b[0m`
+    : `\x1b[31mpopup UI 测试: ${passed} 通过, ${failed} 失败\x1b[0m`);
+  process.exit(failed === 0 ? 0 : 1);
+})().catch(e => { console.error('ERR', e.message, e.stack); process.exit(1); });

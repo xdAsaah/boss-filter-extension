@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>【杭州招聘_最新杭州招聘信息】-BOSS直聘（MOCK）</title>
+<style>
+  body { font-family: "Microsoft YaHei", sans-serif; background: #f5f7fa; margin: 0; padding: 20px; }
+  .mock-banner { background: #fff3cd; border: 1px solid #ffe58f; padding: 10px 16px; border-radius: 6px; margin-bottom: 16px; font-size: 13px; color: #7a5c00; }
+  .job-list-box { max-width: 900px; margin: 0 auto; }
+  .job-list-box ul { list-style: none; margin: 0; padding: 0; }
+  .job-card-box { background: #fff; border-radius: 8px; padding: 16px 20px; margin-bottom: 12px; position: relative; }
+  .job-title { display: flex; justify-content: space-between; align-items: center; }
+  .job-title a { text-decoration: none; }
+  .job-name { font-size: 17px; font-weight: 700; color: #222; }
+  .salary { color: #fe574a; font-weight: 600; font-size: 16px; }
+  .job-area-wrapper { margin: 8px 0 4px; }
+  .job-area { font-size: 13px; color: #666; }
+  .company-info { margin-top: 8px; }
+  .company-name { font-size: 14px; color: #333; margin: 0; font-weight: 500; }
+  .company-tag { display: inline-block; font-size: 12px; color: #888; margin-right: 8px; }
+  .tag-list { margin-top: 8px; }
+  .tag-item { display: inline-block; background: #f2f4f7; color: #666; font-size: 12px; padding: 2px 8px; border-radius: 3px; margin-right: 6px; }
+  .boss-info-ftime { position: absolute; right: 20px; bottom: 14px; font-size: 12px; color: #00b38a; }
+  .job-detail-snippet { font-size: 12px; color: #999; margin-top: 8px; line-height: 1.5; }
+  .op-btn-chat { display: inline-block; margin-top: 8px; background: #00b38a; color: #fff; font-size: 13px; padding: 4px 14px; border-radius: 4px; text-decoration: none; }
+</style>
+</head>
+<body>
+
+<div class="mock-banner">
+  MOCK 页面 — 用于测试 BOSS筛选投递插件的 DOM 扫描与筛选逻辑，非真实 BOSS直聘 页面。
+</div>
+
+<div class="job-list-box">
+  <ul>
+
+    <!-- 卡片1：标题含 agent（卡片级即命中） + 杭州 + 今日活跃 -->
+    <li class="job-card-box" data-jid="job1001">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1001.html" ka="search_list_jname_1"><span class="job-name">Agent开发工程师</span></a>
+        <span class="salary">20-35K·14薪</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·滨江区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/aaa.html">星耀智能科技有限公司</a></h3>
+        <div class="company-tag">已上市</div><div class="company-tag">1000-9999人</div>
+      </div>
+      <div class="tag-list">
+        <span class="tag-item">LLM</span><span class="tag-item">LangChain</span><span class="tag-item">Python</span>
+      </div>
+      <span class="boss-info-ftime">今日活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片2：标题不含 agent，JD 里才有（需深度扫描） + 杭州 + 今日活跃 -->
+    <li class="job-card-box" data-jid="job1002">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1002.html" ka="search_list_jname_2"><span class="job-name">大模型应用开发实习生</span></a>
+        <span class="salary">300-500元/天</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·余杭区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/bbb.html">云栖网络科技股份有限公司</a></h3>
+        <div class="company-tag">已融资</div>
+      </div>
+      <div class="tag-list">
+        <span class="tag-item">大模型</span><span class="tag-item">实习</span>
+      </div>
+      <div class="job-detail-snippet">负责智能体框架搭建与工具链开发，参与多模态应用落地。</div>
+      <span class="boss-info-ftime">刚刚活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片3：标题含 agent，但在北京（地点不符） -->
+    <li class="job-card-box" data-jid="job1003">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1003.html" ka="search_list_jname_3"><span class="job-name">Agent算法工程师</span></a>
+        <span class="salary">30-60K</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">北京·海淀区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/ccc.html">京城数据技术有限公司</a></h3>
+      </div>
+      <div class="tag-list"><span class="tag-item">Agent</span></div>
+      <span class="boss-info-ftime">今日活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片4：标题含 agent + 杭州，但 HR 3日活跃（活跃度不符） -->
+    <li class="job-card-box" data-jid="job1004">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1004.html" ka="search_list_jname_4"><span class="job-name">AI Agent 产品经理</span></a>
+        <span class="salary">25-40K</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·西湖区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/ddd.html">西子信息科技有限公司</a></h3>
+      </div>
+      <span class="boss-info-ftime">3日内活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片5：公司命中黑名单 -->
+    <li class="job-card-box" data-jid="job1005">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1005.html" ka="search_list_jname_5"><span class="job-name">Agent应用工程师</span></a>
+        <span class="salary">18-28K</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·上城区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/eee.html">某某人力资源外包服务有限公司</a></h3>
+      </div>
+      <span class="boss-info-ftime">今日活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片6：标题不含 agent，JD 也不含（应淘汰） -->
+    <li class="job-card-box" data-jid="job1006">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1006.html" ka="search_list_jname_6"><span class="job-name">前端开发工程师</span></a>
+        <span class="salary">15-25K</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·拱墅区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/fff.html">钱塘软件科技有限公司</a></h3>
+      </div>
+      <div class="tag-list"><span class="tag-item">React</span><span class="tag-item">Vue</span></div>
+      <div class="job-detail-snippet">负责公司中后台系统前端开发，熟悉主流框架。</div>
+      <span class="boss-info-ftime">今日活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+    <!-- 卡片7：标题含 agent + 杭州 + 今日活跃（第二张稳定命中） -->
+    <li class="job-card-box" data-jid="job1007">
+      <div class="job-title">
+        <a href="https://www.zhipin.com/job_detail/abc1007.html" ka="search_list_jname_7"><span class="job-name">智能体(Agent)后端开发</span></a>
+        <span class="salary">25-45K</span>
+      </div>
+      <div class="job-area-wrapper"><span class="job-area">杭州·滨江区</span></div>
+      <div class="company-info">
+        <h3 class="company-name"><a href="https://www.zhipin.com/gongsi/ggg.html">潮汐云计算技术有限公司</a></h3>
+      </div>
+      <div class="tag-list"><span class="tag-item">Go</span><span class="tag-item">Agent</span></div>
+      <span class="boss-info-ftime">刚刚活跃</span>
+      <a class="op-btn-chat" href="javascript:void(0)">立即沟通</a>
+    </li>
+
+  </ul>
+</div>
+
+</body>
+</html>

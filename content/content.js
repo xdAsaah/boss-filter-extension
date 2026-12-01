@@ -1,0 +1,1549 @@
+/**
+ * BOSS筛选投递 — Content Script 主入口
+ * 功能：注入浮动控制面板、实时筛选、批量投递协调
+ */
+(async function() {
+  'use strict';
+
+  // ==================== 启动哨兵（同步执行，最优先） ====================
+  // 目的：脚本只要被注入，就一定会留下痕迹。
+  // 如果页面上连哨兵都看不到 → 100% 是插件没加载/没注入，与页面逻辑无关。
+  if (window.__bossFilterBooted) return;      // 防重复注入（后台自愈会重跑本文件）
+  window.__bossFilterBooted = true;
+
+  let EXT_VERSION = '?';
+  try {
+    EXT_VERSION = chrome.runtime.getManifest().version;
+    document.documentElement.setAttribute('data-boss-ext', EXT_VERSION);
+  } catch (e) {}
+
+  // 页面可见的哨兵：极小、贴左下角，不会挡住 BOSS 自己的 UI
+  function paintSentinel(state, detail) {
+    try {
+      let el = document.getElementById('boss-ext-sentinel');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'boss-ext-sentinel';
+        el.style.cssText = [
+          // 抬高一点，避开底部那条调试条（底部整条被它占着）
+          'position:fixed', 'left:8px', 'bottom:34px', 'z-index:2147483646',
+          'background:rgba(17,17,17,.86)', 'color:#fff', 'font:11px/1.5 monospace',
+          'padding:3px 8px', 'border-radius:4px', 'pointer-events:none',
+          'letter-spacing:.2px', 'max-width:60vw'
+        ].join(';');
+        (document.body || document.documentElement).appendChild(el);
+      }
+      el.textContent = 'BossFilter v' + EXT_VERSION + ' · ' + state +
+        (detail ? ' · ' + String(detail).slice(0, 120) : '');
+    } catch (e) {}
+  }
+  paintSentinel('已注入');
+
+  // 任何未捕获的错误都显示出来，别再让页面「静默失败」
+  window.addEventListener('error', (ev) => {
+    paintSentinel('脚本报错', (ev && ev.message) || '');
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const r = ev && ev.reason;
+    paintSentinel('异步报错', (r && (r.message || r)) || '');
+  });
+
+  let config = null;
+  let observer = null;
+  let panelEl = null;
+  let allCards = [];
+  let selectedCards = new Set();
+  let isPanelExpanded = true;   // 默认展开，否则用户找不到按钮
+  let debugBar = null;
+  let debugLogEl = null;
+  let debugStateEl = null;
+
+  // ==================== 全局日志系统 ====================
+
+  // 所有日志存入内存数组 + 页面调试条 + console + storage
+  const _logs = [];
+
+  function bossLog(msg, type) {
+    type = type || 'info';
+    const ts = new Date().toLocaleTimeString();
+    const entry = { ts, msg, type };
+
+    // 1. console
+    const prefix = type === 'error' ? '❌' : type === 'warn' ? '⚠️' : '';
+    console.log('[BossFilter] ' + prefix + ' ' + msg);
+
+    // 2. 内存
+    _logs.push(entry);
+    if (_logs.length > 200) _logs.shift();
+
+    // 3. 页面底部调试条
+    if (debugLogEl) {
+      debugLogEl.textContent = `[${ts}] ${msg}`;
+      debugLogEl.className = 'bfp-debug-log bfp-debug-' + type;
+    }
+
+    // 4. 面板日志区（如果展开）
+    addLogToPanel(msg, type);
+
+    // 5. chrome.storage（每10条flush一次，减少写入）
+    if (_logs.length % 10 === 0) {
+      try {
+        chrome.storage.local.set({ _bossDebugLogs: _logs.slice(-100) });
+      } catch(e) {}
+    }
+  }
+
+  function addLogToPanel(msg, type) {
+    const logEl = document.getElementById('bfp-log');
+    if (!logEl) return;
+    const line = document.createElement('div');
+    line.className = 'bfp-log-line bfp-log-' + type;
+    line.textContent = '[' + new Date().toLocaleTimeString() + '] ' + msg;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+    while (logEl.children.length > 50) logEl.firstChild.remove();
+  }
+
+  function bossErr(msg) { bossLog(msg, 'error'); }
+  function bossWarn(msg) { bossLog(msg, 'warn'); }
+
+  function injectDebugBar() {
+    if (!document.body) return;          // 极端情况下 body 还没建好，直接跳过
+    if (document.getElementById('boss-debug-bar')) return;
+
+    let version = '';
+    try { version = ' v' + chrome.runtime.getManifest().version; } catch (e) {}
+
+    debugBar = document.createElement('div');
+    debugBar.id = 'boss-debug-bar';
+    debugBar.innerHTML = `
+      <div class="bfp-debug-bar">
+        <span class="bfp-debug-status" id="bfp-debug-status">⏳ 初始化...</span>
+        <span id="bfp-debug-state">卡片:0 匹配:0 选中:0</span>
+        <span class="bfp-debug-log" id="bfp-debug-msg">等待中...</span>
+        <button id="bfp-export-diag" style="background:#E74C3C;color:#FFF;border:none;padding:2px 8px;border-radius:3px;cursor:pointer;font-size:11px;white-space:nowrap" title="点击复制诊断报告">📋 导出诊断</button>
+      </div>
+    `;
+    document.body.appendChild(debugBar);
+    debugLogEl = document.getElementById('bfp-debug-msg');
+    debugStateEl = document.getElementById('bfp-debug-state');
+    const statusEl = document.getElementById('bfp-debug-status');
+    if (statusEl) statusEl.textContent = '✅ 插件就绪' + version;
+
+    // 导出诊断按钮
+    const exportBtn = document.getElementById('bfp-export-diag');
+    if (exportBtn) exportBtn.addEventListener('click', () => {
+      const diag = autoDiagnose();
+      const text = JSON.stringify(diag, null, 2);
+      navigator.clipboard.writeText(text).then(() => {
+        bossLog('📋 诊断报告已复制到剪贴板！请粘贴发给我');
+      }).catch(() => {
+        // 降级：下载文件
+        const blob = new Blob([text], {type: 'application/json'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'boss-diag-' + Date.now() + '.json';
+        a.click();
+        bossLog('📥 诊断报告已下载，请发送该文件');
+      });
+    });
+  }
+
+  function updateDebugBar() {
+    if (!debugStateEl) return;
+    const matched = allCards.filter(c => c.matched).length;
+    const pending = allCards.filter(c => c.needsDeepScan).length;
+    debugStateEl.textContent = '卡片:' + allCards.length + ' 匹配:' + matched + ' 待扫:' + pending + ' 选中:' + selectedCards.size;
+  }
+
+  // ==================== 自动诊断 ====================
+
+  function autoDiagnose() {
+    bossWarn('=== 0卡片自动诊断开始 ===');
+
+    const report = {
+      url: window.location.href,
+      hostname: window.location.hostname,
+      pathname: window.location.pathname,
+      documentTitle: document.title,
+      bodyClass: document.body.className,
+      totalLi: document.querySelectorAll('li').length,
+      totalElements: document.querySelectorAll('*').length,
+      selectorResults: {},
+      liWithClassJob: [],
+      allLiClasses: [],
+      possibleContainers: []
+    };
+
+    // 1. 测试每个选择器
+    for (const [key, selectors] of Object.entries(BossFilter.SELECTORS)) {
+      if (key === 'hrActivity') {
+        report.selectorResults[key] = {};
+        for (const sel of selectors.elementSelectors) {
+          try {
+            const n = document.querySelectorAll(sel).length;
+            report.selectorResults[key][sel] = n;
+          } catch(e) { report.selectorResults[key][sel] = 'ERROR: ' + e.message; }
+        }
+      } else if (key === 'detailUrlPattern') {
+        continue; // regex, skip
+      } else if (typeof selectors[0] === 'string') {
+        report.selectorResults[key] = {};
+        for (const sel of selectors) {
+          try {
+            const n = document.querySelectorAll(sel).length;
+            report.selectorResults[key][sel] = n;
+          } catch(e) { report.selectorResults[key][sel] = 'ERROR: ' + e.message; }
+        }
+      }
+    }
+
+    // 2. 收集所有 li 元素类名
+    const allLis = document.querySelectorAll('li');
+    const classSet = new Set();
+    allLis.forEach(li => {
+      const cls = (li.className || '').toString();
+      if (cls) classSet.add(cls);
+      if (/job|card|post|position|recruit/i.test(cls)) {
+        report.liWithClassJob.push({
+          className: cls,
+          textContent: (li.textContent || '').slice(0, 100)
+        });
+      }
+    });
+    report.allLiClasses = Array.from(classSet).sort();
+
+    // 3. 查找可能的列表容器
+    const containers = document.querySelectorAll('ul, [class*="list"], [class*="result"], [class*="main"]');
+    containers.forEach(c => {
+      const lis = c.querySelectorAll('li');
+      if (lis.length >= 3) {
+        report.possibleContainers.push({
+          tagName: c.tagName,
+          className: (c.className || '').toString(),
+          childLiCount: lis.length,
+          htmlSnippet: c.outerHTML.slice(0, 500)
+        });
+      }
+    });
+
+    // 4. 启发式扫描所有 li 元素
+    const liHeuristic = [];
+    allLis.forEach(li => {
+      const score = BossFilter._scoreJobCard(li);
+      if (score >= 30) {
+        liHeuristic.push({
+          score,
+          tagName: li.tagName,
+          className: (li.className || '').toString(),
+          textContent: (li.textContent || '').slice(0, 100)
+        });
+      }
+    });
+    liHeuristic.sort((a, b) => b.score - a.score);
+    report.heuristicLiScan = liHeuristic.slice(0, 10);
+
+    // 5. 尝试解析 top 3 卡片
+    report.parsedCards = [];
+    if (liHeuristic.length > 0) {
+      const top3 = allLis.filter(li => BossFilter._scoreJobCard(li) >= 60).slice(0, 3);
+      top3.forEach(li => {
+        const parsed = BossFilter.parseJobCard(li);
+        report.parsedCards.push({
+          title: parsed.title,
+          company: parsed.company,
+          salaryText: parsed.salaryText,
+          salary: parsed.salary,
+          location: parsed.location,
+          hrText: parsed.hrText,
+          tags: parsed.tags,
+          allText: parsed.allText.slice(0, 200)
+        });
+      });
+    }
+
+    // 6. 页面全部 HTML 前 5000 字符（找线索）
+    report.htmlHead = document.body.innerHTML.slice(0, 5000);
+
+    // 保存
+    try {
+      chrome.storage.local.set({ _bossAutoDiagnose: report });
+      bossLog('诊断报告已保存到 chrome.storage.local._bossAutoDiagnose');
+    } catch(e) {
+      bossErr('保存诊断失败: ' + e.message);
+    }
+
+    bossWarn('=== 诊断完成 ===');
+    bossWarn('发现 ' + allLis.length + ' 个 li 元素，类名种类: ' + classSet.size);
+    bossWarn('job相关 li: ' + report.liWithClassJob.length + ' 个');
+    bossWarn('启发式扫描: ' + liHeuristic.length + ' 个候选, 最高分: ' + (liHeuristic[0]?.score || 0));
+    if (report.parsedCards.length > 0) {
+      bossLog('解析结果: ' + JSON.stringify(report.parsedCards.map(c => c.title)));
+    }
+    if (report.liWithClassJob.length > 0) {
+      bossLog('job li 类名: ' + JSON.stringify(report.liWithClassJob.map(l => l.className)));
+    }
+    // 打印所有 li 类名（帮助确定真实选择器）
+    bossLog('所有 li 类名 (前30): ' + JSON.stringify(report.allLiClasses.slice(0, 30)));
+
+    return report;
+  }
+
+  // ==================== 初始化 ====================
+
+  async function init() {
+    // ★ 先注入调试条，再读配置。
+    //   顺序很重要：读配置是异步的，万一它卡住/报错，调试条也必须已经在页面上。
+    injectDebugBar();
+
+    try {
+      config = await BossStorage.getConfig();
+    } catch (e) {
+      bossErr('读取配置失败，改用默认配置: ' + (e && e.message));
+      try { config = JSON.parse(JSON.stringify(BossStorage.DEFAULTS)); } catch (e2) { config = null; }
+    }
+    if (!config) {
+      paintSentinel('⚠️ 配置为空，插件未生效');
+      return;
+    }
+    // ★ 已投递历史存在 chrome.storage.local（不属于配置），
+    //   筛选用的是同步的 isContacted，所以这里必须先把它挂到 config 上。
+    try {
+      await BossFilter.hydrateAppliedJobs(config);
+    } catch (e) {
+      bossErr('读取已投递历史失败: ' + (e && e.message));
+    }
+    BossFilter.config = config;
+    paintSentinel('运行中');
+
+    // 岗位详情页：只负责执行「投递」，不注入列表页的面板
+    if (window.BossDetailApply && window.BossDetailApply.isDetailPage()) {
+      bossLog('当前是岗位详情页，只执行投递逻辑');
+      document.getElementById('bfp-debug-status').textContent = '✅ 详情页模式';
+      window.BossDetailApply.checkAndRun().catch(e => console.warn('[BossFilter] 详情页执行失败', e));
+      return;
+    }
+
+    // 注入控制面板
+    injectPanel();
+
+    // 监听DOM变化
+    startObserver();
+
+    // 监听popup消息
+    chrome.runtime.onMessage.addListener(handleMessage);
+
+    // 初始扫描
+    setTimeout(scanAndFilter, 1000);
+
+    bossLog('插件已就绪，当前状态:' + (config.enabled ? '启用' : '暂停'));
+    bossLog('当前页面: ' + location.hostname + location.pathname);
+
+    // 结果计数
+    updateResultsBadge();
+
+    // 有进行中的「自动搜索」任务 → 接管本页继续筛选收集
+    if (window.BossAutoSearch && await BossAutoSearch.hasActiveTask()) {
+      bossLog('检测到进行中的自动搜索任务，本页继续筛选…');
+      // ★ 页面是跳转过来的，DOM 已重建 → 必须把按钮切回「停止」态，
+      //   否则用户在新页面上看不到任何停止入口。
+      setSearchBtn(true);
+      setTimeout(runAutoSearchOnPage, 1500);
+    }
+  }
+
+  // ==================== 消息处理 ====================
+
+  function handleMessage(msg, sender, sendResponse) {
+    switch (msg.action) {
+      // 探活：popup 用它判断内容脚本到底有没有跑起来（走消息通道，不依赖 scripting 注入）
+      case 'ping':
+        sendResponse({
+          pong: true,
+          version: EXT_VERSION,
+          panel: !!document.getElementById('boss-filter-panel'),
+          cardCount: allCards.length,
+        });
+        break;
+      case 'refreshConfig':
+        config = msg.config;
+        BossFilter.config = config;
+        scanAndFilter();
+        sendResponse({ ok: true });
+        break;
+      case 'toggleEnabled':
+        config.enabled = msg.enabled;
+        BossFilter.config = config;
+        scanAndFilter();
+        sendResponse({ ok: true });
+        break;
+      case 'getStatus':
+        sendResponse({
+          enabled: config.enabled,
+          cardCount: allCards.length,
+          matchedCount: allCards.filter(c => c.matched).length
+        });
+        break;
+    }
+  }
+
+  // ==================== 控制面板 ====================
+
+  function injectPanel() {
+    if (panelEl) return;
+
+    panelEl = document.createElement('div');
+    panelEl.id = 'boss-filter-panel';
+    panelEl.innerHTML = `
+      <div class="bfp-toggle" id="bfp-toggle">
+        <span class="bfp-icon">🎯</span>
+        <span class="bfp-badge" id="bfp-badge">0</span>
+      </div>
+      <div class="bfp-body" id="bfp-body" style="display:block">
+        <div class="bfp-header">
+          <span class="bfp-title">BOSS筛选投递</span>
+          <span class="bfp-status" id="bfp-status">就绪</span>
+        </div>
+        <div class="bfp-stats">
+          <div class="bfp-stat-row">
+            <span>匹配岗位</span>
+            <strong id="bfp-matched">0</strong>
+          </div>
+          <div class="bfp-stat-row">
+            <span>待扫描</span>
+            <strong id="bfp-pending">0</strong>
+          </div>
+          <div class="bfp-stat-row">
+            <span>已选中</span>
+            <strong id="bfp-selected">0</strong>
+          </div>
+          <div class="bfp-stat-row">
+            <span>今日投递</span>
+            <strong id="bfp-applied-today">0</strong>
+          </div>
+          <div class="bfp-stat-row bfp-stat-auto" id="bfp-auto-row" style="display:none">
+            <span>自动投递进度</span>
+            <strong id="bfp-auto-count">0 / 0</strong>
+          </div>
+        </div>
+        <div class="bfp-actions">
+          <button class="bfp-btn bfp-btn-search" id="bfp-auto-search">
+            🔎 自动搜索并筛选
+          </button>
+          <button class="bfp-btn bfp-btn-stop bfp-btn-stop-search" id="bfp-stop-search" style="display:none">
+            ⏹ 停止自动搜索
+          </button>
+          <button class="bfp-btn bfp-btn-results" id="bfp-view-results">
+            📋 查看筛选结果 (<span id="bfp-results-badge">0</span>)
+          </button>
+          <button class="bfp-btn bfp-btn-auto" id="bfp-auto-apply">
+            ⚡ 当前页自动投递
+          </button>
+          <button class="bfp-btn bfp-btn-stop" id="bfp-stop-auto" style="display:none">
+            ⏹ 停止自动投递
+          </button>
+          <button class="bfp-btn bfp-btn-select" id="bfp-select-all">☑ 全选匹配</button>
+          <button class="bfp-btn bfp-btn-deselect" id="bfp-deselect-all">☐ 取消全选</button>
+          <button class="bfp-btn bfp-btn-scan" id="bfp-deep-scan">🔍 深度扫描</button>
+          <button class="bfp-btn bfp-btn-stop" id="bfp-stop-scan" style="display:none">⏹ 停止扫描</button>
+          <button class="bfp-btn bfp-btn-apply" id="bfp-start-apply" disabled>
+            🚀 投递已勾选岗位（先点上面的「全选匹配」）
+          </button>
+          <button class="bfp-btn bfp-btn-stop" id="bfp-stop-apply" style="display:none">
+            ⏹ 停止
+          </button>
+        </div>
+        <div class="bfp-progress" id="bfp-progress" style="display:none">
+          <div class="bfp-progress-bar">
+            <div class="bfp-progress-fill" id="bfp-progress-fill"></div>
+          </div>
+          <div class="bfp-progress-text" id="bfp-progress-text"></div>
+        </div>
+        <div class="bfp-log" id="bfp-log"></div>
+      </div>
+    `;
+    document.body.appendChild(panelEl);
+
+    // 事件绑定
+    document.getElementById('bfp-toggle').addEventListener('click', togglePanel);
+    document.getElementById('bfp-select-all').addEventListener('click', selectAll);
+    document.getElementById('bfp-deselect-all').addEventListener('click', deselectAll);
+    document.getElementById('bfp-deep-scan').addEventListener('click', startDeepScan);
+    document.getElementById('bfp-stop-scan').addEventListener('click', stopDeepScan);
+    document.getElementById('bfp-start-apply').addEventListener('click', startBatchApply);
+    document.getElementById('bfp-stop-apply').addEventListener('click', stopBatchApply);
+    document.getElementById('bfp-auto-apply').addEventListener('click', startAutoApply);
+    document.getElementById('bfp-stop-auto').addEventListener('click', stopAutoApply);
+    document.getElementById('bfp-auto-search').addEventListener('click', startAutoSearch);
+    document.getElementById('bfp-stop-search').addEventListener('click', stopAutoSearch);
+    document.getElementById('bfp-view-results').addEventListener('click', openResultsPanel);
+  }
+
+  function togglePanel() {
+    isPanelExpanded = !isPanelExpanded;
+    document.getElementById('bfp-body').style.display = isPanelExpanded ? 'block' : 'none';
+    document.getElementById('bfp-toggle').classList.toggle('expanded', isPanelExpanded);
+  }
+
+  // ==================== DOM监听 ====================
+
+  function startObserver() {
+    if (observer) observer.disconnect();
+
+    observer = new MutationObserver((mutations) => {
+      let hasNewCards = false;
+
+      for (const mut of mutations) {
+        for (const node of mut.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          // 检查是否新增了岗位卡片
+          if (node.querySelector) {
+            const cards = BossFilter.queryAll(BossFilter.SELECTORS.jobCard, node);
+            if (cards.length > 0) {
+              hasNewCards = true;
+            }
+          }
+          // 直接就是卡片
+          const cardSelectors = BossFilter.SELECTORS.jobCard;
+          for (const sel of cardSelectors) {
+            try {
+              if (node.matches && node.matches(sel)) {
+                hasNewCards = true;
+                break;
+              }
+            } catch(e) {}
+          }
+        }
+      }
+
+      if (hasNewCards) {
+        // 防抖：200ms内多次变化只触发一次
+        clearTimeout(observer._debounce);
+        observer._debounce = setTimeout(scanAndFilter, 200);
+      }
+    });
+
+    // 观察整个body的子节点变化
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true
+    });
+  }
+
+  // ==================== 扫描与筛选 ====================
+
+  function scanAndFilter() {
+    if (!config.enabled) {
+      // 关闭筛选时恢复所有卡片
+      restoreAllCards();
+      updatePanel();
+      return;
+    }
+
+    // 解析所有岗位卡片
+    const rawCards = BossFilter.findJobCards();
+    bossLog('scanAndFilter: 找到 ' + rawCards.length + ' 个原始卡片');
+
+    if (rawCards.length === 0) {
+      bossWarn('!!! 未找到任何岗位卡片，触发自动诊断 !!!');
+      const diag = autoDiagnose();
+      bossWarn('诊断: ' + diag.totalLi + '个li, ' + diag.liWithClassJob.length + '个含job类名');
+    }
+
+    allCards = rawCards.map(card => BossFilter.parseJobCard(card));
+
+    // 应用筛选（层1卡片级过滤 + 层2关键词标记needsDeepScan）
+    BossFilter.filter(allCards);
+    const matchedCount = allCards.filter(c => c.matched).length;
+    const needsScanCount = allCards.filter(c => c.needsDeepScan).length;
+    bossLog('筛选结果: ' + matchedCount + ' 直接匹配, ' + needsScanCount + ' 待深度扫描, ' + allCards.length + ' 总计');
+    if (matchedCount === 0 && needsScanCount === 0 && allCards.length > 0) {
+      const reasons = allCards.slice(0, 3).map(c => c.matchReason).filter(Boolean);
+      bossWarn('前3条不匹配原因: ' + JSON.stringify(reasons));
+    }
+
+    // 更新DOM显示
+    applyVisualFilter();
+
+    // 更新统计
+    updateStats();
+
+    // 更新面板
+    updatePanel();
+    updateDebugBar();
+
+    // 清除重新选择
+    selectedCards.clear();
+    updateSelectedDisplay();
+
+    // 自动触发深度扫描（如果有待扫描的卡片）
+    if (needsScanCount > 0) {
+      bossLog('⏳ ' + needsScanCount + ' 个岗位需要深度扫描JD关键词，3秒后自动开始...');
+      setTimeout(autoStartDeepScan, 3000);
+    }
+  }
+
+  function applyVisualFilter() {
+    allCards.forEach(card => {
+      if (card.matched) {
+        card.el.style.display = '';
+        card.el.style.opacity = '';
+        card.el.classList.add('bfp-matched');
+        card.el.classList.remove('bfp-hidden', 'bfp-pending');
+      } else if (card.needsDeepScan) {
+        // 待深度扫描 — 半透明 + 黄色左边框
+        card.el.style.display = '';
+        card.el.style.opacity = '0.6';
+        card.el.classList.add('bfp-pending');
+        card.el.classList.remove('bfp-matched', 'bfp-hidden');
+      } else {
+        // 确认不匹配
+        card.el.style.display = '';
+        card.el.style.opacity = '0.25';
+        card.el.classList.remove('bfp-matched', 'bfp-pending');
+        card.el.classList.add('bfp-hidden');
+      }
+
+      // 更新HR活跃度标签
+      updateHrBadge(card);
+    });
+
+    // 注入勾选框（为匹配的卡片）
+    injectCheckboxes();
+  }
+
+  function restoreAllCards() {
+    allCards.forEach(card => {
+      card.el.style.display = '';
+      card.el.style.opacity = '';
+      card.el.classList.remove('bfp-matched', 'bfp-hidden', 'bfp-pending');
+      const checkbox = card.el.querySelector('.bfp-checkbox');
+      if (checkbox) checkbox.remove();
+      const badge = card.el.querySelector('.bfp-hr-badge');
+      if (badge) badge.remove();
+    });
+  }
+
+  /** 为匹配的卡片注入勾选框 */
+  function injectCheckboxes() {
+    allCards.forEach((card, idx) => {
+      if (!card.matched) return;
+
+      let checkbox = card.el.querySelector('.bfp-checkbox');
+      if (checkbox) return;
+
+      checkbox = document.createElement('div');
+      checkbox.className = 'bfp-checkbox';
+      checkbox.title = '选中此岗位进行批量投递';
+      checkbox.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCardSelection(card);
+      });
+
+      card.el.style.position = card.el.style.position || 'relative';
+      card.el.appendChild(checkbox);
+    });
+  }
+
+  /** 更新HR活跃度标签 */
+  function updateHrBadge(card) {
+    let badge = card.el.querySelector('.bfp-hr-badge');
+    if (!card.matched) {
+      if (badge) badge.remove();
+      return;
+    }
+
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'bfp-hr-badge';
+      card.el.style.position = card.el.style.position || 'relative';
+      card.el.appendChild(badge);
+    }
+
+    const levelMap = {
+      today: { text: '今日活跃', color: '#2ECC71' },
+      yesterday: { text: '昨日活跃', color: '#F39C12' },
+      three_days: { text: '3日内', color: '#E67E22' },
+      week: { text: '本周', color: '#95A5A6' },
+      month: { text: '半月', color: '#BDC3C7' },
+      unknown: { text: '未知', color: '#BDC3C7' }
+    };
+    const info = levelMap[card.hrActivity.level] || levelMap.unknown;
+    badge.textContent = info.text;
+    badge.style.backgroundColor = info.color;
+  }
+
+  // ==================== 选择逻辑 ====================
+
+  function toggleCardSelection(card) {
+    if (selectedCards.has(card.jobId)) {
+      selectedCards.delete(card.jobId);
+      card.el.querySelector('.bfp-checkbox').classList.remove('checked');
+    } else {
+      selectedCards.add(card.jobId);
+      card.el.querySelector('.bfp-checkbox').classList.add('checked');
+    }
+    updateSelectedDisplay();
+  }
+
+  function selectAll() {
+    // 完整状态 dump
+    const dump = {
+      page: window.location.href,
+      enabled: config.enabled,
+      allCards: allCards.length,
+      matched: allCards.filter(c => c.matched).length,
+      selected: selectedCards.size,
+      keywords: config.keywords,
+      location: config.location,
+      companyBlacklist: config.companyBlacklist,
+      firstCard: allCards.length > 0 ? {
+        title: allCards[0].title,
+        company: allCards[0].company,
+        location: allCards[0].location,
+        hrActivity: allCards[0].hrActivity,
+        matched: allCards[0].matched,
+        matchReason: allCards[0].matchReason,
+        salaryText: allCards[0].salaryText
+      } : null,
+      allTextSamples: allCards.slice(0, 2).map(c => c.allText ? c.allText.slice(0, 200) : '')
+    };
+    bossLog('=== selectAll 状态 dump ===');
+    bossLog(JSON.stringify(dump, null, 2));
+    // 持久化到 storage 方便查看
+    try { chrome.storage.local.set({ _bossLastDump: dump }); } catch(e) {}
+
+    if (allCards.length === 0) {
+      bossWarn('全选失败: allCards 为空，未检测到岗位卡片');
+      addLogToPanel('⚠️ 未检测到岗位卡片 — 请确认当前在BOSS直聘搜索/推荐页面', 'warn');
+      updateDebugBar();
+      return;
+    }
+
+    let selected = 0;
+    allCards.forEach(card => {
+      if (card.matched) {
+        selectedCards.add(card.jobId);
+        const cb = card.el.querySelector('.bfp-checkbox');
+        if (cb) cb.classList.add('checked');
+        selected++;
+      }
+    });
+
+    if (selected === 0) {
+      bossWarn('全选结果: 0 个匹配岗位');
+      addLogToPanel('⚠️ 没有匹配的岗位 — 请调整筛选条件或使用「🔍 深度扫描」', 'warn');
+    } else {
+      bossLog('全选成功: ' + selected + ' 个岗位');
+      addLogToPanel('☑ 已选中 ' + selected + ' 个匹配岗位', 'info');
+    }
+
+    updateSelectedDisplay();
+    updateDebugBar();
+  }
+
+  function deselectAll() {
+    selectedCards.clear();
+    allCards.forEach(card => {
+      const cb = card.el.querySelector('.bfp-checkbox');
+      if (cb) cb.classList.remove('checked');
+    });
+    updateSelectedDisplay();
+  }
+
+  function updateSelectedDisplay() {
+    const count = selectedCards.size;
+    const btn = document.getElementById('bfp-start-apply');
+    const countEl = document.getElementById('bfp-apply-count');
+    const selectedEl = document.getElementById('bfp-selected');
+
+    if (countEl) countEl.textContent = count;
+    if (selectedEl) selectedEl.textContent = count;
+    if (btn) {
+      btn.disabled = count === 0 || BossApply.isRunning;
+      // 让「为什么按不动」一眼可见
+      btn.textContent = count === 0
+        ? '🚀 投递已勾选岗位（先点上面的「全选匹配」）'
+        : `🚀 投递已勾选岗位 (${count})`;
+    }
+  }
+
+  // ==================== 深度扫描 ====================
+
+  /** 自动触发深度扫描（不需用户点按钮） */
+  async function autoStartDeepScan() {
+    if (BossJdScanner.isRunning) return;
+    const toScan = allCards.filter(c => c.needsDeepScan);
+    if (toScan.length === 0) {
+      bossLog('无需深度扫描的卡片');
+      return;
+    }
+
+    bossLog('🔍 自动开始深度扫描 ' + toScan.length + ' 个岗位的JD...');
+
+    // UI 切换为扫描模式（静默，不清空日志）
+    const scanBtn = document.getElementById('bfp-deep-scan');
+    const stopBtn = document.getElementById('bfp-stop-scan');
+    const progressDiv = document.getElementById('bfp-progress');
+    const statusEl = document.getElementById('bfp-status');
+    if (scanBtn) scanBtn.style.display = 'none';
+    if (stopBtn) stopBtn.style.display = 'block';
+    if (progressDiv) progressDiv.style.display = 'block';
+    if (statusEl) statusEl.textContent = '自动扫描JD中...';
+
+    addLog('🔍 自动扫描 ' + toScan.length + ' 个岗位的完整JD...', 'info');
+
+    await BossJdScanner.deepScan(
+      toScan,
+      (current, total, title, status) => {
+        updateScanProgress(current, total, title, status);
+      },
+      (scanned, total, newMatches) => {
+        onScanComplete(scanned, total, newMatches);
+      }
+    );
+  }
+
+  async function startDeepScan() {
+    if (BossJdScanner.isRunning) return;
+
+    const toScan = allCards.filter(c => c.needsDeepScan);
+    if (toScan.length === 0) {
+      // 没有待扫描的，检查是否有未匹配的
+      const unmatched = allCards.filter(c => !c.matched);
+      if (unmatched.length === 0) {
+        addLog('✅ 所有岗位已匹配，无需深度扫描', 'success');
+        return;
+      }
+      // 有未匹配但没有标记needsDeepScan的（可能是其他原因被过滤），强制扫描
+      unmatched.forEach(c => c.needsDeepScan = true);
+    }
+
+    const scanList = allCards.filter(c => c.needsDeepScan);
+
+    // UI 切换为扫描模式
+    document.getElementById('bfp-deep-scan').style.display = 'none';
+    document.getElementById('bfp-stop-scan').style.display = 'block';
+    document.getElementById('bfp-progress').style.display = 'block';
+    document.getElementById('bfp-status').textContent = '深度扫描中...';
+    document.getElementById('bfp-log').innerHTML = '';
+    document.getElementById('bfp-start-apply').disabled = true;
+
+    addLog(`🔍 开始扫描 ${scanList.length} 个岗位的完整JD...`, 'info');
+
+    await BossJdScanner.deepScan(
+      scanList,
+      // progress callback
+      (current, total, title, status) => {
+        updateScanProgress(current, total, title, status);
+      },
+      // complete callback
+      (scanned, total, newMatches) => {
+        onScanComplete(scanned, total, newMatches);
+      }
+    );
+  }
+
+  function stopDeepScan() {
+    BossJdScanner.stop();
+    document.getElementById('bfp-status').textContent = '停止中...';
+  }
+
+  function updateScanProgress(current, total, title, status) {
+    const fill = document.getElementById('bfp-progress-fill');
+    const text = document.getElementById('bfp-progress-text');
+    if (fill) fill.style.width = ((current / total) * 100) + '%';
+    if (text) text.textContent = `${current}/${total}`;
+
+    const isNew = status.includes('新匹配') || status.includes('✅');
+    const isFail = status.includes('fail') || status.includes('error');
+    addLog(
+      `${isNew ? '🆕' : isFail ? '⚠️' : '📄'} [${current}/${total}] ${title} — ${status}`,
+      isNew ? 'success' : isFail ? 'error' : 'info'
+    );
+  }
+
+  function onScanComplete(scanned, total, newMatches) {
+    document.getElementById('bfp-deep-scan').style.display = 'block';
+    document.getElementById('bfp-stop-scan').style.display = 'none';
+    document.getElementById('bfp-status').textContent = '扫描完成';
+
+    if (newMatches.length > 0) {
+      addLog(`🎉 深度扫描完成！JD中命中关键词 ${newMatches.length} 个岗位`, 'success');
+      // 重新应用视觉筛选
+      applyVisualFilter();
+      updatePanel();
+      updateDebugBar();
+      selectedCards.clear();
+      updateSelectedDisplay();
+    } else {
+      addLog(`📊 扫描 ${scanned} 个岗位JD，无新增匹配`, 'info');
+      applyVisualFilter();
+      updatePanel();
+      updateDebugBar();
+    }
+
+    document.getElementById('bfp-start-apply').disabled = false;
+
+    setTimeout(() => {
+      document.getElementById('bfp-progress').style.display = 'none';
+    }, 3000);
+  }
+
+  // ==================== 批量投递 ====================
+
+  async function startBatchApply() {
+    if (BossApply.isRunning) return;
+    if (selectedCards.size === 0) {
+      addLog('⚠️ 请先勾选要投递的岗位', 'warn');
+      return;
+    }
+
+    // 获取选中的卡片对象
+    const selectedCardObjs = allCards.filter(c => selectedCards.has(c.jobId));
+
+    // 二次确认
+    const confirmed = confirm(
+      `确定要批量投递 ${selectedCardObjs.length} 个岗位吗？\n\n` +
+      `打招呼语：${config.apply.greeting}\n` +
+      `间隔：${intervalLabel(config)}\n` +
+      `\n投递期间请勿切换页面！`
+    );
+    if (!confirmed) return;
+
+    // UI 切换为投递模式
+    document.getElementById('bfp-start-apply').style.display = 'none';
+    document.getElementById('bfp-stop-apply').style.display = 'block';
+    document.getElementById('bfp-progress').style.display = 'block';
+    document.getElementById('bfp-status').textContent = '投递中...';
+    document.getElementById('bfp-log').innerHTML = '';
+
+    // 执行投递
+    await BossApply.batchApply(
+      selectedCardObjs,
+      // progress callback
+      (current, total, title, status) => {
+        updateProgress(current, total, title, status);
+      },
+      // complete callback
+      (applied, total, stopped) => {
+        onBatchComplete(applied, total, stopped);
+      }
+    );
+  }
+
+  function stopBatchApply() {
+    BossApply.stop();
+    document.getElementById('bfp-status').textContent = '停止中...';
+  }
+
+  // ==================== 自动驾驶：搜索 → 筛选 → 投递 → 翻页 ====================
+
+  function setupAutoPilotHooks() {
+    BossAutoPilot.hooks = {
+      getCards: async () => allCards,
+      rescan: async () => { scanAndFilter(); updateDebugBar(); },
+      deepScan: async () => {
+        const pending = allCards.filter(c => c.needsDeepScan);
+        if (pending.length === 0) return;
+        await BossJdScanner.deepScan(pending, () => {}, () => {});
+        // 深扫顺带发现的「已沟通」岗位 → 落进本地记录，下一轮零成本跳过
+        for (const c of allCards) {
+          if (c.applied === true && c.jobId) {
+            try { await BossStorage.addAppliedJob(c.jobId, false); } catch (e) {}
+          }
+        }
+        applyVisualFilter();
+        updatePanel();
+      },
+      log: (msg, type) => addLog(msg, type),
+      progress: (done, limit, text) => {
+        const row = document.getElementById('bfp-auto-row');
+        const cnt = document.getElementById('bfp-auto-count');
+        if (row) row.style.display = 'flex';
+        if (cnt) cnt.textContent = limit > 0 ? `${done} / ${limit}` : `已投 ${done}`;
+        const fill = document.getElementById('bfp-progress-fill');
+        const ptext = document.getElementById('bfp-progress-text');
+        if (fill && limit) fill.style.width = Math.min(100, (done / limit) * 100) + '%';
+        if (ptext) ptext.textContent = text || '';
+      },
+      onFinish: (state) => {
+        document.getElementById('bfp-auto-apply').style.display = 'block';
+        document.getElementById('bfp-stop-auto').style.display = 'none';
+        document.getElementById('bfp-status').textContent = '自动投递结束';
+        addLog(`🏁 自动投递结束 — 成功 ${state.applied} / 跳过 ${state.skipped} / 失败 ${state.failed}，共处理 ${state.pages} 页`, 'success');
+        updateStats();
+      },
+    };
+  }
+
+  async function startAutoApply() {
+    if (BossAutoPilot.isRunning) return;
+
+    const limit = Number(config.apply.maxPerSession) || 0;   // 0 = 不限
+    const dailyLimit = Number(config.apply.dailyLimit) || 0; // 0 = 不限
+    const dailyDone = await BossStorage.getDailyCount();     // 跨天自动归零
+    const grep = config.keywords.include.length ? config.keywords.include.join(' / ') : '(未设关键词)';
+
+    // 上次跑到一半被打断（刷新/关闭页面）→ 询问是否续跑
+    let resume = false;
+    if (await BossAutoPilot.hasResumable()) {
+      const prev = await BossAutoPilot.loadState();
+      resume = confirm(
+        `检测到上次的自动投递没有跑完：\n\n` +
+        `已成功投递 ${prev.applied} 个，失败 ${prev.failed} 个，已处理 ${prev.processed.length} 个岗位。\n\n` +
+        `点「确定」继续上次的进度（跳过已处理过的岗位）\n` +
+        `点「取消」重新开始一轮`
+      );
+    }
+
+    const confirmed = confirm(
+      '开始自动投递？\n\n' +
+      `求职类型：${jtLabel(config)}\n` +
+      `工作经验：${expLabel(config)}\n` +
+      `薪资范围：${salaryLabel(config)}\n` +
+      `岗位关键词：${grep}\n` +
+      `工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
+      `排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
+      `排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
+      `已沟通过滤：${contactedLabel(config)}\n` +
+      `投递上限：${limit > 0 ? limit + ' 个（本轮）' : '本轮不限'} / ${dailyLimit > 0 ? dailyLimit + ' 个（每日）' : '每日不限'}\n` +
+      `今日已投：${dailyDone}${dailyLimit > 0 ? ' / ' + dailyLimit : ''}\n` +
+      `投递间隔：${intervalLabel(config)}\n\n` +
+      '插件会自动：筛选当前页 → 读 JD 复核 → 逐个投递 → 自动翻页，直到没有更多结果或触发风控。\n\n' +
+      '⚠️ 期间请不要关闭本标签页。确认开始？'
+    );
+    if (!confirmed) return;
+
+    setupAutoPilotHooks();
+
+    document.getElementById('bfp-auto-apply').style.display = 'none';
+    document.getElementById('bfp-stop-auto').style.display = 'block';
+    document.getElementById('bfp-progress').style.display = 'block';
+    document.getElementById('bfp-progress-fill').style.width = '0%';
+    document.getElementById('bfp-status').textContent = '自动投递中...';
+    document.getElementById('bfp-log').innerHTML = '';
+    const row = document.getElementById('bfp-auto-row');
+    if (row) row.style.display = 'flex';
+
+    bossLog('=== 启动自动投递 ===');
+    const r = await BossAutoPilot.start(config, resume);
+    if (!r.ok) {
+      addLog('⚠️ 启动失败：' + r.reason, 'error');
+      document.getElementById('bfp-auto-apply').style.display = 'block';
+      document.getElementById('bfp-stop-auto').style.display = 'none';
+    }
+  }
+
+  function stopAutoApply() {
+    BossAutoPilot.stop('用户点击停止');
+    document.getElementById('bfp-status').textContent = '停止中...';
+  }
+
+  // ==================== 自动搜索 → 汇总结果 → 手动一键投递 ====================
+
+  function setupAutoSearchHooks() {
+    BossAutoSearch.hooks = {
+      getCards: async () => allCards,
+      rescan: async () => { scanAndFilter(); updateDebugBar(); },
+      deepScan: async () => {
+        const pending = allCards.filter(c => c.needsDeepScan);
+        if (pending.length === 0) return;
+        await BossJdScanner.deepScan(pending, () => {}, () => {});
+        // 深扫顺带发现的「已沟通」岗位 → 落进本地记录，下一轮零成本跳过
+        for (const c of allCards) {
+          if (c.applied === true && c.jobId) {
+            try { await BossStorage.addAppliedJob(c.jobId, false); } catch (e) {}
+          }
+        }
+        applyVisualFilter();
+        updatePanel();
+      },
+      // 详情页复核「是否已沟通」：命中的直接淘汰，并记进本地记录（下次零成本）
+      verifyContacted: async (cards) => {
+        if (typeof BossJdScanner === 'undefined' || !BossJdScanner.verifyApplied) return [];
+        const contacted = await BossJdScanner.verifyApplied(
+          cards,
+          (i, total, title, state) => {
+            const ptext = document.getElementById('bfp-progress-text');
+            if (ptext) ptext.textContent = `已沟通复核 ${i}/${total} — ${String(title || '').slice(0, 16)} ${state}`;
+          },
+          () => {}
+        );
+        for (const c of contacted) {
+          c.matched = false;
+          c.matchReason = '已沟通过（详情页标记）';
+          try { await BossStorage.addAppliedJob(c.jobId, false); } catch (e) {}
+        }
+        applyVisualFilter();
+        updatePanel();
+        return contacted;
+      },
+      log: (msg, type) => addLog(msg, type),
+      progress: (text) => {
+        const ptext = document.getElementById('bfp-progress-text');
+        const prog = document.getElementById('bfp-progress');
+        if (prog) prog.style.display = text ? 'block' : 'none';
+        if (ptext) ptext.textContent = text || '';
+        if (text) document.getElementById('bfp-status').textContent = '筛选中...';
+      },
+      onFinished: (results) => {
+        setSearchBtn(false);
+        const st = document.getElementById('bfp-status');
+        if (st) st.textContent = '筛选完成';
+        const prog = document.getElementById('bfp-progress');
+        if (prog) prog.style.display = 'none';
+        updateResultsBadge();
+        renderResultsPanel(results);
+      },
+    };
+  }
+
+  /**
+   * 切换「自动搜索 ⇄ 停止自动搜索」两个按钮的显隐
+   *
+   * ★ 为什么要有独立的停止按钮：
+   *   原来是把同一个按钮的文字改成「⏹ 停止自动搜索」。但自动搜索会
+   *   `location.href` **整页跳转**到下一组，页面重载后面板重新注入，
+   *   按钮又变回「🔎 自动搜索并筛选」—— 用户就再也找不到停止入口了。
+   *   现在用两个独立按钮，并且页面加载时会根据任务状态正确回显。
+   */
+  function setSearchBtn(running) {
+    const searchBtn = document.getElementById('bfp-auto-search');
+    const stopBtn = document.getElementById('bfp-stop-search');
+    if (searchBtn) {
+      searchBtn.style.display = running ? 'none' : 'block';
+      // ★ 运行时 runAutoSearchOnPage 会把搜索按钮 disabled=true，
+      //   停止后必须解除，否则按钮回来了却点不动。
+      searchBtn.disabled = false;
+    }
+    if (stopBtn) {
+      stopBtn.style.display = running ? 'block' : 'none';
+      stopBtn.disabled = false;
+    }
+
+    // 顶部状态与进度条一起联动，避免出现「按钮说停了，进度条还在转」
+    const st = document.getElementById('bfp-status');
+    if (st && running) st.textContent = '自动搜索中…';
+    const prog = document.getElementById('bfp-progress');
+    if (prog && running) prog.style.display = 'block';
+  }
+
+  /** 停止自动搜索（独立按钮 / 旧入口复用） */
+  async function stopAutoSearch() {
+    if (window.BossAutoSearch) await BossAutoSearch.requestStop();
+    setSearchBtn(false);
+    const st = document.getElementById('bfp-status');
+    if (st) st.textContent = '已停止';
+    const prog = document.getElementById('bfp-progress');
+    if (prog) prog.style.display = 'none';
+    addLog('⏹ 已停止自动搜索', 'warn');
+  }
+
+
+  async function startAutoSearch() {
+    // 再点一次 = 停止（防止用户被卡在无限流程里出不来）
+    const already = BossAutoSearch.isRunning || await BossAutoSearch.hasActiveTask().catch(() => false);
+    if (already) {
+      await stopAutoSearch();
+      return;
+    }
+
+    const tasks = BossAutoSearch.buildTasks(config);
+    if (tasks.length === 0) {
+      addLog('⚠️ 没有可用的搜索条件，请先在插件弹窗里设置关键词或城市', 'warn');
+      return;
+    }
+
+    const preview = tasks.slice(0, 12).map(t => `  · ${t.city || '不限城市'} ｜ ${t.keyword || '不限关键词'}`).join('\n');
+    const more = tasks.length > 12 ? `\n  …共 ${tasks.length} 组` : '';
+
+    const confirmed = confirm(
+      '开始自动搜索并筛选？\n\n' +
+      `插件会依次搜索以下条件：\n${preview}${more}\n\n` +
+      `筛选规则：\n` +
+      `  求职类型：${jtLabel(config)}\n` +
+      `  工作经验：${expLabel(config)}\n` +
+      `  薪资范围：${salaryLabel(config)}\n` +
+      `  岗位关键词：${config.keywords.include.join(' / ') || '(不限制)'}\n` +
+      `  排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
+      `  排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
+      `  HR活跃度：${config.hrActivity.enabled ? config.hrActivity.minLevel : '关闭'}\n` +
+      `  工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
+      `  已沟通过滤：${contactedLabel(config)}\n\n` +
+      '⚠️ 过程中页面会自动跳转和翻页，请不要手动操作浏览器。\n' +
+      '⚠️ 这一步只做「搜索 + 筛选」，不会投递任何岗位。\n\n' +
+      '确认开始？'
+    );
+    if (!confirmed) return;
+
+    setupAutoSearchHooks();
+
+    setSearchBtn(true);
+    const st = document.getElementById('bfp-status');
+    if (st) st.textContent = '筛选中...';
+    const logEl = document.getElementById('bfp-log');
+    if (logEl) logEl.innerHTML = '';
+    const prog = document.getElementById('bfp-progress');
+    if (prog) prog.style.display = 'block';
+    const fill = document.getElementById('bfp-progress-fill');
+    if (fill) fill.style.width = '0%';
+
+    const r = await BossAutoSearch.start(config);
+    if (!r.ok) {
+      addLog('⚠️ 启动失败：' + r.reason, 'error');
+      setSearchBtn(false);
+    }
+    // 成功的话这里马上就会跳转，后面的活由下一个页面的 init 接手
+  }
+
+  /** 页面加载后：如果有进行中的自动搜索任务就继续跑 */
+  async function runAutoSearchOnPage() {
+    // 全部判空：这个函数可能在页面正在跳转时被调用，DOM 随时可能没了
+    const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const btn0 = document.getElementById('bfp-auto-search');
+    if (btn0) btn0.disabled = true;
+    setTxt('bfp-status', '筛选中...');
+    const prog0 = document.getElementById('bfp-progress');
+    if (prog0) prog0.style.display = 'block';
+    setupAutoSearchHooks();
+    try {
+      await BossAutoSearch.runOnPage(config);
+    } catch (e) {
+      bossErr('自动搜索失败: ' + e.message);
+      await BossAutoSearch.abort(e.message);
+    } finally {
+      // 任务已不在进行中（跑完 / 中止 / 跳走）→ 恢复按钮状态
+      const stillActive = await BossAutoSearch.hasActiveTask().catch(() => false);
+      if (!stillActive) {
+        setSearchBtn(false);
+        const st = document.getElementById('bfp-status');
+        if (st && st.textContent === '筛选中...') st.textContent = '就绪';
+        const prog = document.getElementById('bfp-progress');
+        if (prog) prog.style.display = 'none';
+        updateResultsBadge();
+      }
+    }
+  }
+
+  async function updateResultsBadge() {
+    const results = window.BossAutoSearch ? await BossAutoSearch.loadResults() : [];
+    const badge = document.getElementById('bfp-results-badge');
+    if (badge) badge.textContent = results.length;
+    return results;
+  }
+
+  async function openResultsPanel() {
+    if (!window.BossAutoSearch) return;
+    const results = await BossAutoSearch.loadResults();
+    if (results.length === 0) {
+      addLog('还没有筛选结果，先点「🔎 自动搜索并筛选」', 'warn');
+      return;
+    }
+    renderResultsPanel(results);
+  }
+
+  // ---- 结果面板 ----
+
+  let resultsPanelEl = null;
+  const resultsSelected = new Set();
+  let resultsApplying = false;
+
+  function renderResultsPanel(results) {
+    if (!resultsPanelEl) {
+      resultsPanelEl = document.createElement('div');
+      resultsPanelEl.id = 'bfp-results-panel';
+      document.body.appendChild(resultsPanelEl);
+    }
+
+    resultsSelected.clear();
+    results.forEach((r, i) => resultsSelected.add(r.jobId));
+
+    const rows = results.map((r, i) => `
+      <label class="bfp-res-item" data-idx="${i}">
+        <input type="checkbox" class="bfp-res-cb" data-id="${escAttr(r.jobId)}" checked>
+        <span class="bfp-res-main">
+          <span class="bfp-res-title">${escHtml(r.title || '(无标题)')}<span class="bfp-res-salary">${escHtml(r.salaryText || '')}</span></span>
+          <span class="bfp-res-sub">${escHtml(r.company || '')} ｜ ${escHtml(r.location || '')}</span>
+        </span>
+        <span class="bfp-res-kw">${escHtml(r.keyword || '')}</span>
+      </label>
+    `).join('');
+
+    resultsPanelEl.innerHTML = `
+      <div class="bfp-res-head">
+        <span class="bfp-res-head-title">筛选结果 · <b id="bfp-res-count">${results.length}</b> 个岗位</span>
+        <span class="bfp-res-close" id="bfp-res-close">✕</span>
+      </div>
+      <div class="bfp-res-toolbar">
+        <button class="bfp-res-btn" id="bfp-res-all">全选</button>
+        <button class="bfp-res-btn" id="bfp-res-none">取消全选</button>
+        <span class="bfp-res-tip">勾选后点右下角投递</span>
+      </div>
+      <div class="bfp-res-list" id="bfp-res-list">${rows || '<div class="bfp-res-empty">没有筛到岗位，换个关键词或放宽条件试试</div>'}</div>
+      <div class="bfp-res-foot">
+        <span class="bfp-res-progress" id="bfp-res-progress"></span>
+        <button class="bfp-res-apply" id="bfp-res-apply">🚀 一键投递 (<span id="bfp-res-sel">${results.length}</span>)</button>
+      </div>
+    `;
+    resultsPanelEl.style.display = 'flex';
+
+    // 事件
+    document.getElementById('bfp-res-close').addEventListener('click', () => {
+      resultsPanelEl.style.display = 'none';
+    });
+    document.getElementById('bfp-res-all').addEventListener('click', () => {
+      resultsPanelEl.querySelectorAll('.bfp-res-cb').forEach(cb => { cb.checked = true; resultsSelected.add(cb.dataset.id); });
+      updateResultsSelCount();
+    });
+    document.getElementById('bfp-res-none').addEventListener('click', () => {
+      resultsPanelEl.querySelectorAll('.bfp-res-cb').forEach(cb => { cb.checked = false; resultsSelected.delete(cb.dataset.id); });
+      updateResultsSelCount();
+    });
+    resultsPanelEl.querySelectorAll('.bfp-res-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        if (cb.checked) resultsSelected.add(cb.dataset.id); else resultsSelected.delete(cb.dataset.id);
+        updateResultsSelCount();
+      });
+    });
+    document.getElementById('bfp-res-apply').addEventListener('click', () => applyResultsFromPanel(results));
+  }
+
+  function updateResultsSelCount() {
+    const el = document.getElementById('bfp-res-sel');
+    if (el) el.textContent = resultsSelected.size;
+  }
+
+  /** 从结果面板投递（结果对象是纯数据，不依赖当前页面 DOM） */
+  async function applyResultsFromPanel(allResults) {
+    if (resultsApplying) return;
+
+    const toApply = allResults.filter(r => resultsSelected.has(r.jobId));
+    if (toApply.length === 0) { alert('请先勾选要投递的岗位'); return; }
+
+    // 手动投递：勾了多少就投多少，不设数量上限（节奏由间隔控制）
+    const cap = Number(config.apply.maxPerSession) || 0;
+    const list = cap > 0 ? toApply.slice(0, cap) : toApply;
+
+    const ok = confirm(
+      `投递 ${list.length} 个岗位？\n\n` +
+      `打招呼语：${config.apply.greeting}\n` +
+      `间隔：${intervalLabel(config)}\n\n` +
+      (toApply.length > list.length ? `（超过单次上限 ${cap}，本次只投前 ${list.length} 个）\n\n` : '') +
+      '⚠️ 投递期间不要操作浏览器，会逐个打开岗位详情页。\n\n确认开始？'
+    );
+    if (!ok) return;
+
+    resultsApplying = true;
+    await BossApply.init();
+
+    const progEl = document.getElementById('bfp-res-progress');
+    const btn = document.getElementById('bfp-res-apply');
+    if (btn) btn.disabled = true;
+
+    let done = 0, failed = 0;
+    let dailyLimit2 = Number(config.apply.dailyLimit) || 0;
+    let dailyDone = await BossStorage.getDailyCount();
+    let stoppedByDaily = false;
+
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i];
+
+      // 每日上限（跨天自动归零）
+      if (dailyLimit2 > 0 && dailyDone >= dailyLimit2) {
+        addLog(`今日投递已达上限（${dailyDone}/${dailyLimit2}），停止`, 'warn');
+        stoppedByDaily = true;
+        break;
+      }
+
+      if (progEl) progEl.textContent = `${i + 1}/${list.length} — ${r.title.slice(0, 18)}`;
+      addLog(`投递中 (${i + 1}/${list.length})：${r.title}（今日 ${dailyDone}${dailyLimit2 ? '/' + dailyLimit2 : ''}）`, 'info');
+
+      const already = await BossStorage.isApplied(r.jobId);
+      if (already) { addLog(`跳过（已投过）：${r.title}`, 'info'); continue; }
+
+      // ★ 先占坑再投：超时/结果不明时宁可少投，也绝不重复投
+      await BossStorage.addAppliedJob(r.jobId, true);
+      dailyDone++;
+
+      const res = await BossApply.applyOne(r);
+      if (res.success) {
+        if (res.already) {
+          // 详情页说早就聊过了 → 退回乐观计数
+          await BossStorage.unmarkAppliedJob(r.jobId);
+          dailyDone--;
+          addLog(`已是沟通状态（未占用今日额度）：${r.title}`, 'info');
+        } else {
+          done++;
+          addLog(`✅ 已投递：${r.title}`, 'success');
+        }
+      } else if (res.ambiguous) {
+        failed++;
+        addLog(`⚠️ 结果不明（已记为已投，避免重复投递）：${r.title} — ${res.reason}`, 'warn');
+      } else {
+        await BossStorage.unmarkAppliedJob(r.jobId);
+        dailyDone--;
+        failed++;
+        addLog(`❌ 失败：${r.title} — ${res.reason}`, 'error');
+      }
+
+      if (progEl) progEl.textContent = `已完成 ${i + 1}/${list.length}（成功 ${done}，失败 ${failed}）`;
+
+      if (i < list.length - 1) {
+        const ms = Math.floor(Math.random() * ((config.apply.intervalMax - config.apply.intervalMin + 1) * 1000)) + config.apply.intervalMin * 1000;
+        await new Promise(res => setTimeout(res, ms));
+      }
+    }
+
+    resultsApplying = false;
+    if (btn) btn.disabled = false;
+    if (progEl) progEl.textContent = `完成：成功 ${done}，失败 ${failed}`
+      + (stoppedByDaily ? `（今日已达上限 ${dailyDone}/${dailyLimit2}）` : '');
+    addLog(`🏁 投递结束 — 成功 ${done} / 失败 ${failed}` + (stoppedByDaily ? '（今日已达上限）' : ''), 'success');
+    updateStats();
+  }
+
+  /** 投递间隔的中文描述（min===max 时不显示「1-1 秒」这种） */
+  function intervalLabel(cfg) {
+    const a = Number(cfg && cfg.apply && cfg.apply.intervalMin) || 1;
+    const b = Number(cfg && cfg.apply && cfg.apply.intervalMax) || a;
+    return a === b ? `${a} 秒` : `${a}-${b} 秒（随机）`;
+  }
+
+  /** 工作经验的中文描述 */
+  function expLabel(cfg) {
+    const e = (cfg && cfg.experience) || {};
+    if (e.enabled === false) return '不限';
+    const levels = (typeof EXPERIENCE_LEVELS !== 'undefined') ? EXPERIENCE_LEVELS : [];
+    const picked = (e.values || []).filter(c => levels.some(l => l.code === c));
+    if (picked.length === 0) return '不限（未勾选档位）';
+    if (picked.length === levels.length) return '不限';
+    return picked.map(c => (levels.find(l => l.code === c) || {}).label || c).join('/');
+  }
+
+  /** 求职类型的中文描述 */
+  function jtLabel(cfg) {
+    const jt = cfg.jobType || {};
+    if (!jt.enabled) return '不限';
+    return jt.value === 'intern' ? '只要实习' : '只要全职';
+  }
+
+  /** 薪资范围的中文描述（单位感知：实习按 元/天，全职按 K/月） */
+  function salaryLabel(cfg) {
+    const s = (cfg && cfg.salary) || {};
+    if (!s.enabled) return '不限';
+    const unit = (BossFilter && BossFilter.resolveSalaryUnit)
+      ? BossFilter.resolveSalaryUnit(cfg)
+      : (s.unit === 'day' ? 'day' : 'month');
+    const lim = (BossFilter && BossFilter.salaryLimits)
+      ? BossFilter.salaryLimits(cfg, unit)
+      : { min: 0, max: 0 };
+    const u = unit === 'day' ? '元/天' : 'K/月';
+    if (!lim.min && !lim.max) return `不限（${u}）`;
+    return `${lim.min || 0} ~ ${lim.max || '不限'} ${u}${unit === 'day' ? '（日薪）' : '（月薪）'}`;
+  }
+
+  /** 已沟通过滤的中文描述 */
+  function contactedLabel(cfg) {
+    if (cfg.skipContacted === false) return '不过滤';
+    return cfg.checkDetailApplied
+      ? '过滤已沟通（含详情页逐条复核）'
+      : '过滤已沟通（用本地投递记录）';
+  }
+
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function escAttr(s) { return escHtml(s); }
+
+  function updateProgress(current, total, title, status) {
+    const fill = document.getElementById('bfp-progress-fill');
+    const text = document.getElementById('bfp-progress-text');
+
+    if (fill) fill.style.width = ((current / total) * 100) + '%';
+    if (text) text.textContent = `${current}/${total}`;
+
+    const iconMap = {
+      applied: '✅',
+      skipped: '⏭️',
+      processing: '🔄',
+      failed: '❌',
+      error: '❌'
+    };
+
+    const icon = iconMap[status.split(':')[0]] || '⏳';
+    addLog(`${icon} [${current}/${total}] ${title} — ${status}`, status.startsWith('failed') || status.startsWith('error') ? 'error' : 'info');
+  }
+
+  function onBatchComplete(applied, total, stopped) {
+    document.getElementById('bfp-start-apply').style.display = 'block';
+    document.getElementById('bfp-stop-apply').style.display = 'none';
+    document.getElementById('bfp-status').textContent = stopped ? '已停止' : '完成';
+
+    addLog(stopped
+      ? `⏹ 已停止，共投递 ${applied}/${total} 个岗位`
+      : `🎉 批量投递完成！成功 ${applied}/${total} 个岗位`, 'success');
+
+    // 更新已投递计数
+    updatePanel();
+
+    // 3秒后隐藏进度条
+    setTimeout(() => {
+      document.getElementById('bfp-progress').style.display = 'none';
+    }, 3000);
+  }
+
+  // ==================== 辅助 ====================
+
+  function updatePanel() {
+    const matched = allCards.filter(c => c.matched).length;
+    const pending = allCards.filter(c => c.needsDeepScan).length;
+    const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setText('bfp-matched', matched);
+    setText('bfp-pending', pending);
+    setText('bfp-badge', matched);
+    updateSelectedDisplay();
+
+    // 「今日投递」= 真正的今日计数（存在 local，跨天自动归零）。
+    // 以前这里读的是 stats.totalApplied（历史累计，永不重置），标签和数字对不上。
+    // 必须判空：回调触发时页面可能已经跳走、面板已被移除
+    BossStorage.getDailyCount().then(n => {
+      const el = document.getElementById('bfp-applied-today');
+      if (el) el.textContent = n;
+    }).catch(() => {});
+  }
+
+  function updateStats() {
+    const matched = allCards.filter(c => c.matched).length;
+    BossStorage.updateConfig({
+      stats: {
+        totalFiltered: matched,
+        lastUsed: Date.now()
+      }
+    });
+  }
+
+  function addLog(msg, type) {
+    // 统一走 bossLog（console + 调试条 + 面板）
+    bossLog(msg, type);
+  }
+
+  // ==================== 启动 ====================
+
+  function boot() {
+    Promise.resolve()
+      .then(init)
+      .catch(e => {
+        const msg = (e && e.message) || String(e);
+        paintSentinel('❌ 启动失败', msg);
+        console.error('[BossFilter] 启动失败:', e);
+      });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();
