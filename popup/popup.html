@@ -129,18 +129,28 @@
           <label><input type="radio" name="keywordMode" value="or" checked> 任一匹配 (OR)</label>
           <label><input type="radio" name="keywordMode" value="and"> 全部匹配 (AND)</label>
         </div>
-        <label class="input-label">岗位里要包含（卡片 + 完整 JD，逗号分隔）</label>
-        <textarea id="keywordsInclude" rows="2" placeholder="agent, 智能体, 大模型, LLM"></textarea>
+        <label class="checkline" style="margin-bottom:8px">
+          <input type="checkbox" id="toggleKeywordFromSearch" checked>
+          <span><b>用「搜索关键词」匹配岗位名称</b>（推荐，不用再单独维护）</span>
+        </label>
+        <p class="hint">
+          会自动去掉「开发 / 工程师 / 实习生 / 岗位」等后缀再匹配：<br>
+          搜「agent开发」→ 用「agent」匹配标题，能命中「Agent Harness（实习生）」「Agent 工程师」。<br>
+          勾上后只匹配<b>岗位名称</b>、不再读 JD 复核，速度快很多。
+        </p>
+
+        <label class="input-label">附加关键词（可选，逗号分隔）</label>
+        <textarea id="keywordsInclude" rows="2" placeholder="留空即可；想额外匹配的词写这儿"></textarea>
         <label class="checkline">
           <input type="checkbox" id="toggleKeywordTitleOnly">
           <span>只在<b>岗位标题</b>里匹配（不看 JD）</span>
         </label>
         <p class="hint">
-          勾上后更严格：标题不含关键词的岗位直接淘汰，不再去读 JD 复核。
-          能挡掉「AI 运营」「AI 产品」这类标题泛但内容无关的岗位，但也可能漏掉 JD 里才提到关键词的好岗位。
+          上面勾了「用搜索关键词匹配」时，这一项目前自动生效（只看标题）；
+          取消勾选后才按你自己的附加关键词走，且可以去读 JD 复核。
         </p>
         <label class="input-label">排除关键词</label>
-        <textarea id="keywordsExclude" rows="2" placeholder="外包, 培训, 众包"></textarea>
+        <textarea id="keywordsExclude" rows="2" placeholder="外包, 培训, 众包, 美术"></textarea>
       </div>
 
       <!-- 职能 / 技术栈过滤 -->

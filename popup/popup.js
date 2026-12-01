@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $jobTypeValue = document.getElementById('jobTypeValue');
   const $keywordsInclude = document.getElementById('keywordsInclude');
   const $keywordsExclude = document.getElementById('keywordsExclude');
+  const $toggleKeywordFromSearch = document.getElementById('toggleKeywordFromSearch');
   const $toggleKeywordTitleOnly = document.getElementById('toggleKeywordTitleOnly');
   const $toggleTitleBlocklist = document.getElementById('toggleTitleBlocklist');
   const $titleBlocklistExtra = document.getElementById('titleBlocklistExtra');
@@ -233,6 +234,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $keywordsInclude.value = config.keywords.include.join(', ');
     $keywordsExclude.value = config.keywords.exclude.join(', ');
     $toggleKeywordTitleOnly.checked = config.keywords.titleOnly === true;
+    $toggleKeywordFromSearch.checked = config.keywords.fromSearch !== false;
 
     // 职能黑名单 / 技术栈
     const bl = config.titleBlocklist || { enabled: true, extra: [] };
@@ -310,7 +312,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         mode: keywordMode,
         include: parseKeywords($keywordsInclude.value),
         exclude: parseKeywords($keywordsExclude.value),
-        titleOnly: $toggleKeywordTitleOnly.checked
+        titleOnly: $toggleKeywordTitleOnly.checked,
+        fromSearch: $toggleKeywordFromSearch.checked
       },
       titleBlocklist: {
         enabled: $toggleTitleBlocklist.checked,

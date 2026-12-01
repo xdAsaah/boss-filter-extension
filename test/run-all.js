@@ -61,6 +61,7 @@ const suites = [
   ['私用区字符/无效卡片测试', 'private-chars-test.js'],
   ['投递心跳/假成功修复测试', 'apply-ack-test.js'],
   ['职能/技术栈过滤测试', 'title-filters-test.js'],
+  ['搜索词匹配岗位名称测试', 'keywords-fromsearch-test.js'],
   ['薪资双区间/筛满即止测试', 'dual-salary-autofill-test.js'],
   ['popup界面测试', 'popup-experience-ui.js'],
 ];

@@ -1142,6 +1142,60 @@ const BossFilter = {
     return null;
   },
 
+  /**
+   * 从「搜索关键词」推导出用于匹配岗位名称的词
+   *
+   * 为什么需要：用户搜的是「agent开发」，但岗位标题往往只写「Agent Harness」
+   * 「Agent 工程师」——拿「agent开发」整串去匹配标题一个都命中不了。
+   *
+   * 做法：去掉岗位后缀（开发 / 工程师 / 实习生 / 岗位 / 专员 / 经理 / 助理 / 方向），
+   * 得到核心词再匹配。例如：
+   *   「agent开发」   → 「agent开发」+「agent」
+   *   「ai应用开发」  → 「ai应用开发」+「ai应用」
+   * 原词和去后缀词**都会参与匹配**（任一命中即可）。
+   *
+   * @returns {string[]} 去重后的匹配词
+   */
+  deriveTitleKeywords(searchKeywords) {
+    const SUFFIX = /(开发工程师|开发|工程师|研发|实习生|岗位|专员|经理|助理|方向|岗)$/;
+    const out = [];
+    for (const raw of (searchKeywords || [])) {
+      const kw = String(raw || '').trim();
+      if (!kw) continue;
+      out.push(kw);
+      // 反复剥后缀（「ai应用开发工程师」→「ai应用」）
+      let core = kw;
+      for (let i = 0; i < 3; i++) {
+        const next = core.replace(SUFFIX, '').trim();
+        if (!next || next === core) break;
+        core = next;
+      }
+      if (core && core !== kw && core.length >= 2) out.push(core);
+    }
+    return [...new Set(out)];
+  },
+
+  /**
+   * 本次筛选实际使用的关键词列表
+   *
+   * fromSearch=true（默认）时：搜索词（去后缀）+ 自定义补充词
+   * fromSearch=false 时：只用自定义词（旧行为）
+   *
+   * @returns {{words:string[], fromSearch:boolean}}
+   */
+  resolveKeywordList(cfg) {
+    const kw = (cfg && cfg.keywords) || {};
+    const include = Array.isArray(kw.include) ? kw.include.filter(Boolean) : [];
+    const search = Array.isArray(cfg && cfg.searchKeywords) ? cfg.searchKeywords.filter(Boolean) : [];
+
+    if (kw.fromSearch === false) return { words: include, fromSearch: false };
+
+    const derived = this.deriveTitleKeywords(search);
+    // 合并：搜索词优先，自定义词作为补充
+    const words = [...new Set([...derived, ...include])];
+    return { words, fromSearch: true };
+  },
+
   // ==================== HR活跃度 ====================
 
   parseHrActivity(text) {
@@ -1369,38 +1423,37 @@ const BossFilter = {
       }
     }
 
-    // ---- 层2：关键词匹配（卡片文本命中 → 直接匹配；未命中 → 待深度扫描）----
+    // ---- 层2：关键词匹配 ----
+    //
+    // ★ fromSearch（默认开）：用「搜索关键词」（去岗位后缀）+ 自定义补充词
+    //   作为匹配词，不用再单独维护一份岗位关键词。
+    //   注意：fromSearch 只改变**词源**，不改变匹配范围 ——
+    //   是否只看标题仍由 titleOnly 决定，否则会连带废掉「读 JD 复核」。
 
-    if (cfg.keywords.include.length > 0) {
+    const keywordInfo = this.resolveKeywordList(cfg);
+    const kws = keywordInfo.words;
+
+    if (kws.length > 0) {
       const mode = cfg.keywords.mode;
-      // ★ titleOnly：只在岗位标题里匹配，不看整卡和 JD。
-      //   开启后「AI 运营」「AI 产品」这类标题不带关键词的岗会被直接筛掉。
-      const scope = cfg.keywords.titleOnly
-        ? String(card.title || '').toLowerCase()
-        : card.allText;
-      let cardHasKeyword = false;
+      const titleOnly = cfg.keywords.titleOnly === true;
+      const scope = titleOnly ? String(card.title || '').toLowerCase() : card.allText;
 
+      let cardHasKeyword = false;
       if (mode === 'and') {
-        cardHasKeyword = cfg.keywords.include.every(kw =>
-          scope.includes(kw.toLowerCase())
-        );
+        cardHasKeyword = kws.every(kw => scope.includes(kw.toLowerCase()));
       } else {
-        cardHasKeyword = cfg.keywords.include.some(kw =>
-          scope.includes(kw.toLowerCase())
-        );
+        cardHasKeyword = kws.some(kw => scope.includes(kw.toLowerCase()));
       }
 
       if (cardHasKeyword) {
-        // 卡片文本就命中了关键词，直接匹配
         card.matched = true;
-        card.matchReason = cfg.keywords.titleOnly ? '标题关键词命中' : '卡片关键词命中';
+        card.matchReason = titleOnly ? '标题关键词命中' : '卡片关键词命中';
       } else {
-        // 卡片文本没有关键词 → 标记需要深度扫描读JD
-        // ★ titleOnly 时不再深扫：用户明确要求只看标题
         card.matched = false;
-        card.needsDeepScan = !cfg.keywords.titleOnly;
-        card.matchReason = cfg.keywords.titleOnly
-          ? `标题不含关键词: ${cfg.keywords.include.join('/')}`
+        // titleOnly 时不再深扫；否则标记待深扫，用同样的词去匹配 JD
+        card.needsDeepScan = !titleOnly;
+        card.matchReason = titleOnly
+          ? `岗位名称不含关键词: ${kws.join('/')}`
           : '待深度扫描(JD关键词)';
       }
     } else {
@@ -1417,7 +1470,10 @@ const BossFilter = {
     if (!card.needsDeepScan) return; // 不需要重查
     card.needsDeepScan = false;
 
-    if (cfg.keywords.include.length === 0) {
+    const keywordInfo = this.resolveKeywordList(cfg);
+    const kws = keywordInfo.words;
+
+    if (kws.length === 0) {
       card.matched = true;
       card.matchReason = '';
       return;
@@ -1426,11 +1482,11 @@ const BossFilter = {
     const mode = cfg.keywords.mode;
     let jdHasKeyword = false;
     if (mode === 'and') {
-      jdHasKeyword = cfg.keywords.include.every(kw =>
+      jdHasKeyword = kws.every(kw =>
         card.allText.includes(kw.toLowerCase())
       );
     } else {
-      jdHasKeyword = cfg.keywords.include.some(kw =>
+      jdHasKeyword = kws.some(kw =>
         card.allText.includes(kw.toLowerCase())
       );
     }

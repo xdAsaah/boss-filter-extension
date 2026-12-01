@@ -304,7 +304,7 @@ const BASE = {
       stats: { totalFiltered: 0, totalApplied: 0, lastUsed: null },
     });
     const cfg2 = await S.getConfig();
-    assert(cfg2._schema === 13, 'schema 推进到 13', String(cfg2._schema));
+    assert(cfg2._schema === 14, 'schema 推进到 14', String(cfg2._schema));
     assert(cfg2.excludeHeadhunter === true, 'v10→v11：补上 excludeHeadhunter=true');
     assert(cfg2.location.internOnly === false, 'v10→v11：补上 location.internOnly=false');
     assert(cfg2.location.cities.join(',') === '杭州', '原有城市配置不丢');

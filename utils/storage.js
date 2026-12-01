@@ -33,7 +33,13 @@ const Storage = {
       exclude: [],       // 排除的关键词
       // 只匹配**岗位标题**，不看整卡和 JD。
       // 开启后「AI 运营」「AI 产品」这类标题不含关键词的岗会被直接筛掉。
-      titleOnly: false
+      titleOnly: false,
+      // ★ 用「搜索关键词」匹配岗位名称（默认开）
+      //   目的：不用再单独维护一份岗位关键词。
+      //   搜索词会先去掉「开发 / 工程师 / 实习生」等岗位后缀，
+      //   例如搜「agent开发」→ 用「agent」去匹配标题，能命中「Agent Harness（实习生）」。
+      //   keywords.include 仍然作为**补充词**一起参与匹配（不想填可以留空）。
+      fromSearch: true
     },
     // 非技术职能黑名单（默认开）：标题命中「产品经理/运营/销售…」即淘汰
     titleBlocklist: {
@@ -213,7 +219,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 13,
+  SCHEMA: 14,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -232,6 +238,7 @@ const Storage = {
     // 关键词/黑名单的脏值清洗（非迁移路径也要保证类型正确）
     if (!config.keywords || typeof config.keywords !== 'object') config.keywords = { ...this.DEFAULTS.keywords };
     if (typeof config.keywords.titleOnly !== 'boolean') config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
+    if (typeof config.keywords.fromSearch !== 'boolean') config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
     if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {
       config.titleBlocklist = { enabled: this.DEFAULTS.titleBlocklist.enabled, extra: [] };
     }
@@ -330,6 +337,8 @@ const Storage = {
    * v12 → v13：新增「非技术职能黑名单」（titleBlocklist，默认开）、
    *           「技术栈排除」（techStackExclude，默认关）、
    *           岗位关键词「只匹配标题」（keywords.titleOnly）。
+   * v13 → v14：新增 keywords.fromSearch（默认开）——
+   *           直接用「搜索关键词」（去岗位后缀后）匹配岗位名称，不用再单独维护岗位关键词。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -488,6 +497,11 @@ const Storage = {
     if (!config.keywords || typeof config.keywords !== 'object') config.keywords = {};
     if (typeof config.keywords.titleOnly !== 'boolean') {
       config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
+      changed = true;
+    }
+    // v13 → v14：用搜索词匹配岗位名称
+    if (typeof config.keywords.fromSearch !== 'boolean') {
+      config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
       changed = true;
     }
     if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {

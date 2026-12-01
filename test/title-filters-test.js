@@ -190,7 +190,7 @@ const BASE = {
       assert(ok.matchReason === '标题关键词命中', '原因写明「标题关键词命中」', ok.matchReason);
       assert(miss.matched === false, 'titleOnly：标题不含 → 淘汰');
       assert(miss.needsDeepScan === false, 'titleOnly：不再标记深扫（省时间）', String(miss.needsDeepScan));
-      assert(/标题不含关键词/.test(miss.matchReason), '原因写明标题不含关键词', miss.matchReason);
+      assert(/岗位名称不含关键词/.test(miss.matchReason), '原因写明标题不含关键词', miss.matchReason);
     }
   }
 
