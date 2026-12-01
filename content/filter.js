@@ -354,6 +354,9 @@ const BossFilter = {
     // 工作经验档位：从卡片标签里认（实测标签就是「经验不限」「1-3年」这类原文）
     const experience = this.detectExperience(tags, text);
 
+    // 学历要求档位：同样从标签里认（「本科」「硕士」「学历不限」）
+    const education = this.detectEducation(tags, text);
+
     // HR 活跃度：列表页只有「在线图标」，没有文字，先看图标
     let hrText = '';
     if (this.query(S.hrOnline, card)) hrText = '在线';
@@ -396,6 +399,7 @@ const BossFilter = {
       hrActivity,
       jobType,
       experience,
+      education,
       tags,
       allText,
       matched: true,
@@ -980,6 +984,81 @@ const BossFilter = {
     return '';
   },
 
+  /**
+   * 从卡片标签里认出「学历要求」档位
+   *
+   * 真实卡片的 tag-list 里就有「本科」「硕士」「大专」「学历不限」这类原文。
+   * 返回 { code, label, rank } 或 null（认不出 → 调用方放行，失败不误杀）
+   *
+   * ★ 编码一律从 EDUCATION_LEVELS 反查，不硬编码（吃过经验档位写死码值的亏）。
+   */
+  detectEducation(tags, fullText) {
+    const LEVELS = (typeof EDUCATION_LEVELS !== 'undefined') ? EDUCATION_LEVELS : null;
+    if (!LEVELS) return null;
+
+    const list = (tags || []).map(t => String(t).trim()).filter(Boolean);
+    const s = String(fullText || '');
+
+    // 1) 标签里精确等于某个档位文案
+    for (const lv of LEVELS) {
+      if (list.some(t => t === lv.label)) return { ...lv };
+    }
+
+    // 2) 标签里「包含」档位文案（长文案优先，避免「本科」被「本科及以上」之类的变体干扰）
+    const byLen = [...LEVELS].sort((a, b) => b.label.length - a.label.length);
+    for (const lv of byLen) {
+      if (list.some(t => t.includes(lv.label))) return { ...lv };
+    }
+
+    // 3) 「X及以上」写法：取 X 对应的档位
+    for (const lv of byLen) {
+      if (new RegExp(lv.label.replace(/[/]/g, '\\/') + '\\s*及\\s*以\\s*上').test(s)) return { ...lv };
+    }
+
+    // 4) 整卡文本兜底：只认这几个明确的学历词，避免污染
+    const byLen2 = [...LEVELS].filter(l => l.rank > 0).sort((a, b) => b.label.length - a.label.length);
+    for (const lv of byLen2) {
+      if (s.includes(lv.label)) return { ...lv };
+    }
+    if (/学历不限|不限学历/.test(s)) {
+      const lv = LEVELS.find(x => x.code === 'none');
+      return lv ? { ...lv } : null;
+    }
+
+    return null;
+  },
+
+  /**
+   * 这个岗位的学历要求是否**高于**我的学历
+   *
+   * @param {object} card
+   * @param {object} cfg
+   * @returns {{pass:boolean, reason?:string, need?:object}}
+   *   pass=true  → 放行（要求不高于我 / 不限 / 认不出）
+   *   pass=false → 淘汰（要求高于我）
+   */
+  checkEducation(card, cfg) {
+    const edu = (cfg && cfg.education) || {};
+    if (!edu.enabled) return { pass: true };
+
+    const LEVELS = (typeof EDUCATION_LEVELS !== 'undefined') ? EDUCATION_LEVELS : [];
+    const mine = LEVELS.find(l => l.code === edu.level);
+    if (!mine) return { pass: true };              // 我的学历没设/非法 → 不筛
+
+    const need = card && card.education;
+    if (!need || typeof need.rank !== 'number') return { pass: true };   // 认不出 → 放行
+    if (need.rank <= 0) return { pass: true };                           // 学历不限 → 放行
+
+    if (need.rank > mine.rank) {
+      return {
+        pass: false,
+        need,
+        reason: `学历要求过高：${need.label}（我的学历：${mine.label}）`,
+      };
+    }
+    return { pass: true };
+  },
+
   // ==================== HR活跃度 ====================
 
   parseHrActivity(text) {
@@ -1102,6 +1181,17 @@ const BossFilter = {
         card.matchReason = `工作经验不符: ${lv.label}（只要 ${[...expAllowed]
           .map(c => ((typeof EXPERIENCE_BY_CODE !== 'undefined' && EXPERIENCE_BY_CODE[c]) || {}).label || c)
           .join('/')}）`;
+        return;
+      }
+    }
+
+    // 2.8 学历要求：只要「要求高于我学历」的岗位才淘汰
+    //     岗位写「学历不限」或认不出学历 → 放行（失败不误杀）
+    if (cfg.education && cfg.education.enabled) {
+      const r = this.checkEducation(card, cfg);
+      if (!r.pass) {
+        card.matched = false;
+        card.matchReason = r.reason;
         return;
       }
     }

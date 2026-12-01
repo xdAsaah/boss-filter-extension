@@ -1010,6 +1010,7 @@
         '开始自动投递？\n\n' +
         `求职类型：${jtLabel(config)}\n` +
         `工作经验：${expLabel(config)}\n` +
+      `学历要求：${eduLabel(config)}\n` +
         `薪资范围：${salaryLabel(config)}\n` +
         `岗位关键词：${grep}\n` +
         `工作地点：${locationLabel(config)}\n` +
@@ -1218,6 +1219,7 @@
       `筛选规则：\n` +
       `  求职类型：${jtLabel(config)}\n` +
       `  工作经验：${expLabel(config)}\n` +
+      `  学历要求：${eduLabel(config)}\n` +
       `  薪资范围：${salaryLabel(config)}\n` +
       `  岗位关键词：${config.keywords.include.join(' / ') || '(不限制)'}\n` +
       `  排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
@@ -1469,6 +1471,15 @@
     const a = Number(cfg && cfg.apply && cfg.apply.intervalMin) || 1;
     const b = Number(cfg && cfg.apply && cfg.apply.intervalMax) || a;
     return a === b ? `${a} 秒` : `${a}-${b} 秒（随机）`;
+  }
+
+  /** 学历的中文描述 */
+  function eduLabel(cfg) {
+    const e = (cfg && cfg.education) || {};
+    if (!e.enabled) return '不限';
+    const levels = (typeof EDUCATION_LEVELS !== 'undefined') ? EDUCATION_LEVELS : [];
+    const mine = levels.find(l => l.code === e.level);
+    return mine ? `${mine.label}（过滤更高要求）` : '不限';
   }
 
   /** 工作地点的中文描述（含「只限实习」） */

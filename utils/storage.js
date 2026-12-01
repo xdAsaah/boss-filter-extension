@@ -37,8 +37,14 @@ const Storage = {
       enabled: false,
       value: 'intern'    // 'intern' 实习 | 'fulltime' 全职
     },
+    // 学历筛选：填自己的学历，过滤「要求比这更高」的岗位
+    //   例：我本科 → 要求「硕士/博士」的岗位被淘汰；「本科及以下 / 不限」保留
+    //   档位表见下方 EDUCATION_LEVELS
+    education: {
+      enabled: false,        // 默认关了才安全：没填学历时不该乱杀
+      level: 'bachelor'      // 我的学历：'none'|'junior'|'secondary'|'high'|'college'|'bachelor'|'master'|'phd'
+    },
     // 工作经验（BOSS 真实档位，可多选）
-    //   档位表见下方 EXPERIENCE_LEVELS（由 test/exp-probe.js 实测得出）
     //   默认只保留「无经验要求或 1 年以内」→ 排除 1-3年 及以上
     experience: {
       enabled: true,
@@ -194,7 +200,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 11,
+  SCHEMA: 12,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -209,7 +215,33 @@ const Storage = {
     if (typeof config.excludeOutsourcing !== 'boolean') {
       config.excludeOutsourcing = this.DEFAULTS.excludeOutsourcing;
     }
+    this.sanitizeEducation(config);
     return config;
+  },
+
+  /**
+   * 清洗 education 配置 —— 保证 level 只含白名单编码。
+   * @returns {boolean} 是否有改动
+   */
+  sanitizeEducation(config) {
+    if (!config) return false;
+    if (!config.education || typeof config.education !== 'object') {
+      config.education = {
+        enabled: this.DEFAULTS.education.enabled,
+        level: this.DEFAULTS.education.level,
+      };
+      return true;
+    }
+    let changed = false;
+    if (typeof config.education.enabled !== 'boolean') {
+      config.education.enabled = this.DEFAULTS.education.enabled;
+      changed = true;
+    }
+    if (!EDUCATION_CODES.includes(config.education.level)) {
+      config.education.level = this.DEFAULTS.education.level;
+      changed = true;
+    }
+    return changed;
   },
 
   /**
@@ -267,6 +299,7 @@ const Storage = {
     //           每日上限 200 → 150；新增「筛满自动投递」。
     // v10 → v11：猎头从「排除外包」里拆成独立开关（excludeHeadhunter，默认开）；
     //           工作地点新增 internOnly（地点限制只对实习岗生效）。
+    // v11 → v12：新增学历筛选（education：填自己的学历，过滤要求更高的岗位）。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -416,6 +449,10 @@ const Storage = {
       config.location.internOnly = this.DEFAULTS.location.internOnly;
       changed = true;
     }
+
+    // v11 → v12：学历筛选。旧配置没有该字段 → 补默认（关闭 + 本科）
+    // 清洗逻辑复用 sanitizeEducation，避免两处规则漂移。
+    if (this.sanitizeEducation(config)) changed = true;
 
     config._schema = this.SCHEMA;
     try { await this.set(config); } catch (e) { /* 写失败不影响本次使用 */ }
@@ -630,6 +667,31 @@ const HEADHUNTER_COMPANIES = [
   '光辉国际', '海德思哲', '罗盛', '伯乐', '嘉驰', '展动力', '沃锐',
   '猎上网', 'CGP', '仲望咨询', '华德士', '安拓', '大瀚',
 ];
+
+/**
+ * BOSS「学历要求」档位 —— 真实筛选栏文案（test/exp-probe.js 实测）
+ *
+ * rank 是学历高低序号，用于「岗位要求是否高于我的学历」的比较。
+ * rank=0 表示「不限」，任何岗位都放行。
+ *
+ * 实测筛选栏：不限 / 初中及以下 / 中专/中技 / 高中 / 大专 / 本科 / 硕士 / 博士
+ */
+const EDUCATION_LEVELS = [
+  { code: 'none',      label: '学历不限',    rank: 0 },
+  { code: 'junior',    label: '初中及以下',  rank: 1 },
+  { code: 'secondary', label: '中专/中技',   rank: 2 },
+  { code: 'high',      label: '高中',        rank: 3 },
+  { code: 'college',   label: '大专',        rank: 4 },
+  { code: 'bachelor',  label: '本科',        rank: 5 },
+  { code: 'master',    label: '硕士',        rank: 6 },
+  { code: 'phd',       label: '博士',        rank: 7 },
+];
+
+/** 合法学历编码白名单 */
+const EDUCATION_CODES = EDUCATION_LEVELS.map(l => l.code);
+
+/** 编码 → 档位 */
+const EDUCATION_BY_CODE = EDUCATION_LEVELS.reduce((m, l) => (m[l.code] = l, m), {});
 
 /** 简单深合并 */
 function deepMerge(target, source) {

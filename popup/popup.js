@@ -18,6 +18,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $toggleExcludeOutsourcing = document.getElementById('toggleExcludeOutsourcing');
   const $toggleExcludeHeadhunter = document.getElementById('toggleExcludeHeadhunter');
   const $toggleExperience = document.getElementById('toggleExperience');
+  const $toggleEducation = document.getElementById('toggleEducation');
+  const $educationLevel = document.getElementById('educationLevel');
   const $experienceBox = document.getElementById('experienceBox');
   const $experienceHint = document.getElementById('experienceHint');
   const $expDefault = document.getElementById('expDefault');
@@ -208,6 +210,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     $toggleExperience.checked = exp.enabled !== false;
     renderExperienceBox(exp.values && exp.values.length ? exp.values : defaultExperienceCodes());
 
+    // Education
+    const edu = config.education || { enabled: false, level: 'bachelor' };
+    $toggleEducation.checked = edu.enabled === true;
+    $educationLevel.value = edu.level || 'bachelor';
+
     // HR Activity
     $toggleHrActivity.checked = config.hrActivity.enabled;
     $hrMinLevel.value = config.hrActivity.minLevel;
@@ -270,6 +277,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       experience: {
         enabled: $toggleExperience.checked,
         values: readExperienceSelection()
+      },
+      education: {
+        enabled: $toggleEducation.checked,
+        level: $educationLevel.value
       },
       hrActivity: {
         enabled: $toggleHrActivity.checked,

@@ -228,6 +228,23 @@ function assert(cond, label, detail) {
   assert(store.location.internOnly === true, '勾选后被保存为 true', String(store.location.internOnly));
   assert(store.location.cities.join(',') === '杭州', '城市一并保存', store.location.cities.join(','));
 
+  console.log('\n【UI】学历筛选');
+  const eduCb = doc.getElementById('toggleEducation');
+  const eduSel = doc.getElementById('educationLevel');
+  assert(!!eduCb, '存在「学历」开关');
+  assert(!!eduSel, '存在学历下拉');
+  assert(eduCb.checked === false, '默认关闭（没选就不该乱杀）');
+  assert(eduSel.value === 'bachelor', '默认选中本科', eduSel.value);
+  const eduOpts = [...eduSel.options].map(o => o.textContent);
+  assert(eduOpts.join(',') === '初中及以下,中专/中技,高中,大专,本科,硕士,博士',
+    '下拉选项与 BOSS 学历档位一致', eduOpts.join(','));
+  eduCb.checked = true;
+  eduSel.value = 'master';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.education.enabled === true, '开启后被保存', String(store.education.enabled));
+  assert(store.education.level === 'master', '选择的硕士被保存', store.education.level);
+
   console.log('\n' + '-'.repeat(56));
   console.log(failed === 0
     ? `\x1b[32mpopup UI 测试: ${passed} 通过, 0 失败\x1b[0m`

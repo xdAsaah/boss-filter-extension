@@ -95,6 +95,31 @@
         <p class="hint" id="experienceHint">默认只保留「经验不限 / 在校生 / 应届生 / 1年以内」，即排除 1-3年 及以上。</p>
       </div>
 
+      <!-- 学历 -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🎓 我的学历</h3>
+          <label class="switch small">
+            <input type="checkbox" id="toggleEducation">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <label class="input-label">选择你的最高学历，高于它的岗位会被过滤掉</label>
+        <select id="educationLevel">
+          <option value="junior">初中及以下</option>
+          <option value="secondary">中专/中技</option>
+          <option value="high">高中</option>
+          <option value="college">大专</option>
+          <option value="bachelor" selected>本科</option>
+          <option value="master">硕士</option>
+          <option value="phd">博士</option>
+        </select>
+        <p class="hint">
+          例如你是<b>本科</b>：要求「硕士 / 博士」的岗位会被淘汰；要求「本科 / 大专 / 学历不限」的保留。<br>
+          岗位没写学历要求、或本地认不出来的，一律放行，不会误杀。
+        </p>
+      </div>
+
       <!-- Keywords -->
       <div class="section">
         <div class="section-header">
