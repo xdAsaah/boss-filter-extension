@@ -130,9 +130,46 @@
           <label><input type="radio" name="keywordMode" value="and"> 全部匹配 (AND)</label>
         </div>
         <label class="input-label">岗位里要包含（卡片 + 完整 JD，逗号分隔）</label>
-        <textarea id="keywordsInclude" rows="2" placeholder="agent, 智能体"></textarea>
+        <textarea id="keywordsInclude" rows="2" placeholder="agent, 智能体, 大模型, LLM"></textarea>
+        <label class="checkline">
+          <input type="checkbox" id="toggleKeywordTitleOnly">
+          <span>只在<b>岗位标题</b>里匹配（不看 JD）</span>
+        </label>
+        <p class="hint">
+          勾上后更严格：标题不含关键词的岗位直接淘汰，不再去读 JD 复核。
+          能挡掉「AI 运营」「AI 产品」这类标题泛但内容无关的岗位，但也可能漏掉 JD 里才提到关键词的好岗位。
+        </p>
         <label class="input-label">排除关键词</label>
-        <textarea id="keywordsExclude" rows="2" placeholder="外包, 培训"></textarea>
+        <textarea id="keywordsExclude" rows="2" placeholder="外包, 培训, 众包"></textarea>
+      </div>
+
+      <!-- 职能 / 技术栈过滤 -->
+      <div class="section">
+        <div class="section-header">
+          <h3>🧭 职能 / 技术栈</h3>
+        </div>
+
+        <label class="checkline">
+          <input type="checkbox" id="toggleTitleBlocklist" checked>
+          <span><b>排除非技术职能</b>（产品 / 运营 / 销售 / 设计 / 测试…）</span>
+        </label>
+        <p class="hint">
+          只看<b>岗位标题</b>。用「agent开发」在 BOSS 搜索时，会把「AI 产品经理」「ai运营」
+          「AI 销售」这类标题带 AI 字样的岗位也返回，这项负责把它们挡掉。<br>
+          默认词表含：产品经理、运营、市场、品牌、销售、商务、BD、渠道、设计、测试、QA、实施、售前、售后、客服、行政、人事、财务。<br>
+          追加自定义词（逗号分隔）：
+        </p>
+        <input type="text" id="titleBlocklistExtra" placeholder="例如：管培生, 实习生招募">
+
+        <label class="checkline" style="margin-top:12px">
+          <input type="checkbox" id="toggleTechStackExclude">
+          <span><b>排除指定技术栈</b>（默认关，只按标题匹配）</span>
+        </label>
+        <div class="check-grid" id="techStackBox"></div>
+        <p class="hint">
+          勾选后，标题里出现对应技术栈的岗位会被淘汰。适合「只要 AI/Agent 方向，不要通用后端」的场景。
+          注意：很多 AI 平台岗位会用 Java/Go 实现，按需勾选。
+        </p>
       </div>
 
       <!-- 排除公司 -->

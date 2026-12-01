@@ -286,7 +286,7 @@ const sal = (min, max, unit) => ({ salary: { min, max, unit } });
       '迁移不丢两套阈值', JSON.stringify({ day: cfg2.salary.day, month: cfg2.salary.month }));
     assert(cfg2.apply.dailyLimit === 150, 'v9→v10：200 → 150', String(cfg2.apply.dailyLimit));
     assert(cfg2.apply.autoApplyAfterSearch === true, 'v9→v10：补上 autoApplyAfterSearch');
-    assert(cfg2._schema === 12, 'schema 推进到 12', String(cfg2._schema));
+    assert(cfg2._schema === 13, 'schema 推进到 13', String(cfg2._schema));
 
     // 用户自定义的 dailyLimit 不被覆盖
     Object.assign(sync, { _schema: 9, apply: { greeting: 'hi', intervalMin: 1, intervalMax: 1, maxPerSession: 0, dailyLimit: 80 } });

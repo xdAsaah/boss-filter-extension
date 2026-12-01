@@ -344,12 +344,17 @@ const BossFilter = {
     let jobDetailUrl = '';
     for (const a of links) {
       const href = a.href || '';
-      // ★ 只认真正的详情页链接；javascript:; / # 之类不算
-      if (/\/job_detail\/[0-9a-zA-Z]/.test(href) ||
-          a.getAttribute('ka')?.startsWith?.('job_detail') ||
-          /job_detail/.test(a.getAttribute('data-url') || '')) {
-        jobDetailUrl = href || a.getAttribute('data-url') || '';
+      // ★ 只认真正的详情页链接；javascript:; / # / 空 都不算。
+      //   不限定 jobId 字符集（BOSS 可能用 URL 编码，测试里也会出现 %xx）。
+      if (/\/job_detail\//.test(href) && !/^javascript:/i.test(href)) {
+        jobDetailUrl = href;
         break;
+      }
+      const ka = a.getAttribute('ka') || '';
+      const du = a.getAttribute('data-url') || '';
+      if (ka.startsWith('job_detail') || /\/job_detail\//.test(du)) {
+        jobDetailUrl = du || href;
+        if (jobDetailUrl) break;
       }
     }
 
@@ -1091,6 +1096,52 @@ const BossFilter = {
     return { pass: true };
   },
 
+  /**
+   * 标题命中「非技术职能」黑名单？（产品/运营/销售/设计/测试…）
+   *
+   * 只匹配岗位标题。场景：用「agent开发」搜索时，BOSS 会按语义把
+   * 「AI 产品经理」「ai运营」「AI 销售」也返回回来 —— 标题里带 AI，但职能不对口。
+   *
+   * @returns {string} 命中的词；未命中返回 ''
+   */
+  detectTitleBlocklist(title, cfg) {
+    const bl = (cfg && cfg.titleBlocklist) || {};
+    if (bl.enabled === false) return '';
+    const t = String(title || '');
+    if (!t) return '';
+
+    const base = (typeof TITLE_BLOCKLIST !== 'undefined') ? TITLE_BLOCKLIST : [];
+    const extra = Array.isArray(bl.extra) ? bl.extra.filter(Boolean) : [];
+    // 长词优先：「产品经理」应优先于「经理」这类更短的词被记录
+    const words = [...new Set([...base, ...extra])].sort((a, b) => b.length - a.length);
+
+    for (const w of words) {
+      if (t.includes(w)) return w;
+    }
+    return '';
+  },
+
+  /**
+   * 标题命中了用户勾选要排除的技术栈？（Golang / Java / C++ …）
+   *
+   * @returns {object|null} 命中的技术栈定义；未命中返回 null
+   */
+  detectTechStack(title, cfg) {
+    const ts = (cfg && cfg.techStackExclude) || {};
+    if (!ts.enabled) return null;
+    const picked = Array.isArray(ts.stacks) ? ts.stacks : [];
+    if (!picked.length) return null;
+
+    const t = String(title || '');
+    if (!t) return null;
+    const stacks = (typeof TECH_STACKS !== 'undefined') ? TECH_STACKS : [];
+    for (const s of stacks) {
+      if (!picked.includes(s.code)) continue;
+      if (s.re.test(t)) return s;
+    }
+    return null;
+  },
+
   // ==================== HR活跃度 ====================
 
   parseHrActivity(text) {
@@ -1130,14 +1181,19 @@ const BossFilter = {
   applyFilter(card, cfg) {
     // ---- 层1：卡片级硬过滤（不通过直接淘汰，不需要深度扫描）----
 
-    // -1. 卡片本身无效：没有真实的岗位详情链接。
-    //     某些页面上 `[class*="job-card"]` 会误命中详情面板 / 推荐位，
-    //     解析出来的 jobId 是「标题_公司」拼的、链接是 javascript:;，
+    // -1. 卡片本身无效：拿不到真正的岗位详情链接。
+    //     某些页面上 `[class*="job-card"]` 会误命中详情面板 / 推荐位 / 导航入口，
+    //     解析出来的 jobId 是「标题_公司」拼的、链接是空或 javascript:;，
     //     这种必须直接淘汰，否则会污染筛选结果。
-    if (card.jobDetailUrl && !/\/job_detail\//.test(card.jobDetailUrl)) {
-      card.matched = false;
-      card.matchReason = '无效卡片（不是岗位详情链接）';
-      return;
+    //     判定放宽到「含 /job_detail/ 且不是 javascript:」，避免误杀 URL 编码的链接。
+    {
+      const u = String(card.jobDetailUrl || '');
+      const urlOk = /\/job_detail\//.test(u) && !/^javascript:/i.test(u);
+      if (!urlOk) {
+        card.matched = false;
+        card.matchReason = '无效卡片（不是岗位详情链接）';
+        return;
+      }
     }
 
     // 0. 已沟通过（默认开）：搜索推荐很容易反复推同一批岗位，先剔掉聊过的
@@ -1188,6 +1244,27 @@ const BossFilter = {
       if (hit) {
         card.matched = false;
         card.matchReason = `过滤猎头: ${card.company}（命中「${hit}」）`;
+        return;
+      }
+    }
+
+    // 2.3 非技术职能黑名单（默认开，只看标题）
+    //     用「agent开发」搜 BOSS 会把「AI 产品经理」「ai运营」也带回来 —— 职能不对口
+    {
+      const hit = this.detectTitleBlocklist(card.title, cfg);
+      if (hit) {
+        card.matched = false;
+        card.matchReason = `职能不符: ${card.title}（命中「${hit}」）`;
+        return;
+      }
+    }
+
+    // 2.4 技术栈排除（默认关，只看标题，由用户在设置里勾选）
+    {
+      const st = this.detectTechStack(card.title, cfg);
+      if (st) {
+        card.matched = false;
+        card.matchReason = `技术栈不符: ${card.title}（命中「${st.label}」）`;
         return;
       }
     }
@@ -1296,27 +1373,35 @@ const BossFilter = {
 
     if (cfg.keywords.include.length > 0) {
       const mode = cfg.keywords.mode;
+      // ★ titleOnly：只在岗位标题里匹配，不看整卡和 JD。
+      //   开启后「AI 运营」「AI 产品」这类标题不带关键词的岗会被直接筛掉。
+      const scope = cfg.keywords.titleOnly
+        ? String(card.title || '').toLowerCase()
+        : card.allText;
       let cardHasKeyword = false;
 
       if (mode === 'and') {
         cardHasKeyword = cfg.keywords.include.every(kw =>
-          card.allText.includes(kw.toLowerCase())
+          scope.includes(kw.toLowerCase())
         );
       } else {
         cardHasKeyword = cfg.keywords.include.some(kw =>
-          card.allText.includes(kw.toLowerCase())
+          scope.includes(kw.toLowerCase())
         );
       }
 
       if (cardHasKeyword) {
         // 卡片文本就命中了关键词，直接匹配
         card.matched = true;
-        card.matchReason = '卡片关键词命中';
+        card.matchReason = cfg.keywords.titleOnly ? '标题关键词命中' : '卡片关键词命中';
       } else {
         // 卡片文本没有关键词 → 标记需要深度扫描读JD
+        // ★ titleOnly 时不再深扫：用户明确要求只看标题
         card.matched = false;
-        card.needsDeepScan = true;
-        card.matchReason = '待深度扫描(JD关键词)';
+        card.needsDeepScan = !cfg.keywords.titleOnly;
+        card.matchReason = cfg.keywords.titleOnly
+          ? `标题不含关键词: ${cfg.keywords.include.join('/')}`
+          : '待深度扫描(JD关键词)';
       }
     } else {
       // 没设关键词，层1全过就算匹配

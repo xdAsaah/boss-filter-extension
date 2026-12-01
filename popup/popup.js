@@ -14,6 +14,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $jobTypeValue = document.getElementById('jobTypeValue');
   const $keywordsInclude = document.getElementById('keywordsInclude');
   const $keywordsExclude = document.getElementById('keywordsExclude');
+  const $toggleKeywordTitleOnly = document.getElementById('toggleKeywordTitleOnly');
+  const $toggleTitleBlocklist = document.getElementById('toggleTitleBlocklist');
+  const $titleBlocklistExtra = document.getElementById('titleBlocklistExtra');
+  const $toggleTechStackExclude = document.getElementById('toggleTechStackExclude');
+  const $techStackBox = document.getElementById('techStackBox');
   const $companyBlacklist = document.getElementById('companyBlacklist');
   const $toggleExcludeOutsourcing = document.getElementById('toggleExcludeOutsourcing');
   const $toggleExcludeHeadhunter = document.getElementById('toggleExcludeHeadhunter');
@@ -177,6 +182,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // --- 技术栈复选（勾选要排除的技术栈）---
+  function renderTechStackBox(selected) {
+    const stacks = (typeof TECH_STACKS !== 'undefined') ? TECH_STACKS : [];
+    const sel = new Set(selected || []);
+    $techStackBox.innerHTML = '';
+    for (const s of stacks) {
+      const lab = document.createElement('label');
+      lab.className = 'check-grid-item' + (sel.has(s.code) ? ' on' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.value = s.code;
+      cb.checked = sel.has(s.code);
+      const txt = document.createElement('span');
+      txt.textContent = s.label;
+      lab.appendChild(cb);
+      lab.appendChild(txt);
+      cb.addEventListener('change', () => lab.classList.toggle('on', cb.checked));
+      $techStackBox.appendChild(lab);
+    }
+  }
+
+  function readTechStackSelection() {
+    return [...$techStackBox.querySelectorAll('input[type="checkbox"]')]
+      .filter(cb => cb.checked).map(cb => cb.value);
+  }
+
   // --- 加载配置 ---
   let config = {};
   try {
@@ -201,6 +232,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelector(`input[name="keywordMode"][value="${config.keywords.mode}"]`).checked = true;
     $keywordsInclude.value = config.keywords.include.join(', ');
     $keywordsExclude.value = config.keywords.exclude.join(', ');
+    $toggleKeywordTitleOnly.checked = config.keywords.titleOnly === true;
+
+    // 职能黑名单 / 技术栈
+    const bl = config.titleBlocklist || { enabled: true, extra: [] };
+    $toggleTitleBlocklist.checked = bl.enabled !== false;
+    $titleBlocklistExtra.value = (bl.extra || []).join(', ');
+    const ts = config.techStackExclude || { enabled: false, stacks: [] };
+    $toggleTechStackExclude.checked = ts.enabled === true;
+    renderTechStackBox(ts.stacks || []);
     $companyBlacklist.value = (config.companyBlacklist || []).join(', ');
     $toggleExcludeOutsourcing.checked = config.excludeOutsourcing !== false;
     $toggleExcludeHeadhunter.checked = config.excludeHeadhunter !== false;
@@ -269,7 +309,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       keywords: {
         mode: keywordMode,
         include: parseKeywords($keywordsInclude.value),
-        exclude: parseKeywords($keywordsExclude.value)
+        exclude: parseKeywords($keywordsExclude.value),
+        titleOnly: $toggleKeywordTitleOnly.checked
+      },
+      titleBlocklist: {
+        enabled: $toggleTitleBlocklist.checked,
+        extra: parseKeywords($titleBlocklistExtra.value)
+      },
+      techStackExclude: {
+        enabled: $toggleTechStackExclude.checked,
+        stacks: readTechStackSelection()
       },
       companyBlacklist: parseKeywords($companyBlacklist.value),
       excludeOutsourcing: $toggleExcludeOutsourcing.checked,

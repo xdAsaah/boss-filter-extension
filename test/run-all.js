@@ -58,6 +58,7 @@ const suites = [
   ['学历筛选测试', 'education-test.js'],
   ['清除结果测试', 'clear-results-test.js'],
   ['私用区字符/无效卡片测试', 'private-chars-test.js'],
+  ['职能/技术栈过滤测试', 'title-filters-test.js'],
   ['薪资双区间/筛满即止测试', 'dual-salary-autofill-test.js'],
   ['popup界面测试', 'popup-experience-ui.js'],
 ];

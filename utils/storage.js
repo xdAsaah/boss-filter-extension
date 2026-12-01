@@ -30,7 +30,20 @@ const Storage = {
     keywords: {
       mode: 'or',        // 'and' | 'or'
       include: [],       // 必须包含的关键词
-      exclude: []        // 排除的关键词
+      exclude: [],       // 排除的关键词
+      // 只匹配**岗位标题**，不看整卡和 JD。
+      // 开启后「AI 运营」「AI 产品」这类标题不含关键词的岗会被直接筛掉。
+      titleOnly: false
+    },
+    // 非技术职能黑名单（默认开）：标题命中「产品经理/运营/销售…」即淘汰
+    titleBlocklist: {
+      enabled: true,
+      extra: []          // 用户追加的自定义词
+    },
+    // 技术栈排除（默认关）：标题命中用户勾选的技术栈即淘汰
+    techStackExclude: {
+      enabled: false,
+      stacks: []         // ['golang','java','cpp','dotnet','php','frontend','ops']
     },
     // 求职类型（岗位本身的性质，不该混进关键词里）
     jobType: {
@@ -200,7 +213,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 12,
+  SCHEMA: 13,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -216,6 +229,20 @@ const Storage = {
       config.excludeOutsourcing = this.DEFAULTS.excludeOutsourcing;
     }
     this.sanitizeEducation(config);
+    // 关键词/黑名单的脏值清洗（非迁移路径也要保证类型正确）
+    if (!config.keywords || typeof config.keywords !== 'object') config.keywords = { ...this.DEFAULTS.keywords };
+    if (typeof config.keywords.titleOnly !== 'boolean') config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
+    if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {
+      config.titleBlocklist = { enabled: this.DEFAULTS.titleBlocklist.enabled, extra: [] };
+    }
+    if (typeof config.titleBlocklist.enabled !== 'boolean') config.titleBlocklist.enabled = this.DEFAULTS.titleBlocklist.enabled;
+    if (!Array.isArray(config.titleBlocklist.extra)) config.titleBlocklist.extra = [];
+    if (!config.techStackExclude || typeof config.techStackExclude !== 'object') {
+      config.techStackExclude = { enabled: this.DEFAULTS.techStackExclude.enabled, stacks: [] };
+    }
+    if (typeof config.techStackExclude.enabled !== 'boolean') config.techStackExclude.enabled = this.DEFAULTS.techStackExclude.enabled;
+    if (!Array.isArray(config.techStackExclude.stacks)) config.techStackExclude.stacks = [];
+    else config.techStackExclude.stacks = config.techStackExclude.stacks.filter(s => TECH_STACK_CODES.includes(s));
     return config;
   },
 
@@ -299,7 +326,10 @@ const Storage = {
     //           每日上限 200 → 150；新增「筛满自动投递」。
     // v10 → v11：猎头从「排除外包」里拆成独立开关（excludeHeadhunter，默认开）；
     //           工作地点新增 internOnly（地点限制只对实习岗生效）。
-    // v11 → v12：新增学历筛选（education：填自己的学历，过滤要求更高的岗位）。
+   * v11 → v12：新增学历筛选（education：填自己的学历，过滤要求更高的岗位）。
+   * v12 → v13：新增「非技术职能黑名单」（titleBlocklist，默认开）、
+   *           「技术栈排除」（techStackExclude，默认关）、
+   *           岗位关键词「只匹配标题」（keywords.titleOnly）。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -453,6 +483,27 @@ const Storage = {
     // v11 → v12：学历筛选。旧配置没有该字段 → 补默认（关闭 + 本科）
     // 清洗逻辑复用 sanitizeEducation，避免两处规则漂移。
     if (this.sanitizeEducation(config)) changed = true;
+
+    // v12 → v13：职能黑名单 / 技术栈排除 / 关键词只匹配标题
+    if (!config.keywords || typeof config.keywords !== 'object') config.keywords = {};
+    if (typeof config.keywords.titleOnly !== 'boolean') {
+      config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
+      changed = true;
+    }
+    if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {
+      config.titleBlocklist = {
+        enabled: this.DEFAULTS.titleBlocklist.enabled,
+        extra: [],
+      };
+      changed = true;
+    }
+    if (!config.techStackExclude || typeof config.techStackExclude !== 'object') {
+      config.techStackExclude = {
+        enabled: this.DEFAULTS.techStackExclude.enabled,
+        stacks: [],
+      };
+      changed = true;
+    }
 
     config._schema = this.SCHEMA;
     try { await this.set(config); } catch (e) { /* 写失败不影响本次使用 */ }
@@ -692,6 +743,49 @@ const EDUCATION_CODES = EDUCATION_LEVELS.map(l => l.code);
 
 /** 编码 → 档位 */
 const EDUCATION_BY_CODE = EDUCATION_LEVELS.reduce((m, l) => (m[l.code] = l, m), {});
+
+/**
+ * 「非技术职能」黑名单（默认开启，**只匹配岗位标题**）
+ *
+ * 场景：用「agent开发」去 BOSS 搜索，BOSS 按语义把「AI 产品经理」
+ *       「ai运营」「AI 销售」也返回回来。这些岗位名里带 AI，但职能不对口。
+ *
+ * 只认标题、不看 JD —— JD 里出现「与产品经理协作」不该误杀开发岗。
+ * 用户可以在设置里关掉，或追加自定义词。
+ */
+const TITLE_BLOCKLIST = [
+  '产品经理', '产品助理', '产品专员', '产品专家',
+  '产品运营', '产品设计', '产品策划',
+  '运营', '内容运营', '用户运营', '社群运营', '活动运营',
+  '用户增长', '增长黑客', '投放', '推广',
+  '市场', '品牌', '公关', '营销',
+  '销售', '商务', 'BD', '渠道', '客户经理', '客户成功',
+  '设计师', '视觉设计', '交互设计', 'UI设计', 'UX', '美工',
+  '测试', 'QA', '质量保证',
+  '实施', '售前', '售后', '客服', '技术支持',
+  '行政', '人事', 'HR', '财务', '法务', '招聘',
+  // BOSS 的导航入口 / 广告位，不是真实岗位（有真实的 job_detail 链接，只能靠标题识别）
+  '由此进入', '查看更多', '点击查看', '点击进入', '招聘专场',
+];
+
+/**
+ * 技术栈识别（默认**不启用**，由用户自己勾选要排除哪些）
+ *
+ * 只在标题里匹配，避免 JD 里一句「了解 Java 优先」把 AI 岗误杀。
+ * re 用正则而非字符串，是为了处理 go/java 这种容易误匹配的短词。
+ */
+const TECH_STACKS = [
+  { code: 'golang', label: 'Golang', re: /\bgolang\b|\bgo语言\b|\bgo\s*开发|\bgo\b/i },
+  { code: 'java', label: 'Java', re: /\bjava\b(?!script)/i },
+  { code: 'cpp', label: 'C/C++', re: /c\+\+|\bcpp\b|\bc语言\b/i },
+  { code: 'dotnet', label: '.NET/C#', re: /\.net\b|c#|csharp/i },
+  { code: 'php', label: 'PHP', re: /\bphp\b/i },
+  { code: 'frontend', label: '前端', re: /前端|vue|react|angular/i },
+  { code: 'ops', label: '运维/SRE', re: /运维|sre|devops/i },
+];
+
+/** 技术栈编码白名单 */
+const TECH_STACK_CODES = TECH_STACKS.map(s => s.code);
 
 /** 简单深合并 */
 function deepMerge(target, source) {

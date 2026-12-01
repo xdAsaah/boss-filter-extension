@@ -245,6 +245,47 @@ function assert(cond, label, detail) {
   assert(store.education.enabled === true, '开启后被保存', String(store.education.enabled));
   assert(store.education.level === 'master', '选择的硕士被保存', store.education.level);
 
+  console.log('\n【UI】职能 / 技术栈过滤');
+  const ktCb = doc.getElementById('toggleKeywordTitleOnly');
+  const blCb = doc.getElementById('toggleTitleBlocklist');
+  const blExtra = doc.getElementById('titleBlocklistExtra');
+  const tsCb = doc.getElementById('toggleTechStackExclude');
+  const tsBox = doc.getElementById('techStackBox');
+
+  assert(!!ktCb, '存在「关键词只匹配标题」勾选项');
+  assert(ktCb.checked === false, '默认不勾选');
+  assert(!!blCb, '存在「排除非技术职能」勾选项');
+  assert(blCb.checked === true, '职能黑名单默认开启');
+  assert(!!tsCb, '存在「排除指定技术栈」勾选项');
+  assert(tsCb.checked === false, '技术栈排除默认关闭');
+
+  assert(!!tsBox, '存在技术栈复选框容器');
+  const stackLabels = [...tsBox.querySelectorAll('label span')].map(x => x.textContent);
+  assert(stackLabels.length === 7, '渲染出 7 个技术栈选项', String(stackLabels.length));
+  assert(stackLabels.join(',') === 'Golang,Java,C/C++,.NET/C#,PHP,前端,运维/SRE',
+    '技术栈选项内容正确', stackLabels.join(','));
+
+  // 勾选 Golang + Java，开关键词只匹配标题，保存
+  ktCb.checked = true;
+  blCb.checked = true;
+  blExtra.value = '管培生, 实习生招募';
+  tsCb.checked = true;
+  const golangCb = [...tsBox.querySelectorAll('input')].find(c => c.value === 'golang');
+  const javaCb = [...tsBox.querySelectorAll('input')].find(c => c.value === 'java');
+  golangCb.checked = true; golangCb.dispatchEvent(new w.Event('change'));
+  javaCb.checked = true; javaCb.dispatchEvent(new w.Event('change'));
+
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+
+  assert(store.keywords.titleOnly === true, '关键词只匹配标题被保存', String(store.keywords.titleOnly));
+  assert(store.titleBlocklist.enabled === true, '职能黑名单开启被保存');
+  assert(store.titleBlocklist.extra.join(',') === '管培生,实习生招募',
+    '自定义追加词被保存', store.titleBlocklist.extra.join(','));
+  assert(store.techStackExclude.enabled === true, '技术栈排除开启被保存');
+  assert(store.techStackExclude.stacks.join(',') === 'golang,java',
+    '勾选的技术栈被保存', store.techStackExclude.stacks.join(','));
+
   console.log('\n' + '-'.repeat(56));
   console.log(failed === 0
     ? `\x1b[32mpopup UI 测试: ${passed} 通过, 0 失败\x1b[0m`

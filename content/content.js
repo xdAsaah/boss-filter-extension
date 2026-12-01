@@ -1012,7 +1012,8 @@
         `工作经验：${expLabel(config)}\n` +
       `学历要求：${eduLabel(config)}\n` +
         `薪资范围：${salaryLabel(config)}\n` +
-        `岗位关键词：${grep}\n` +
+        `岗位关键词：${grep}${config.keywords.titleOnly ? '（仅标题）' : ''}\n` +
+        `职能过滤：${filterLabel(config)}\n` +
         `工作地点：${locationLabel(config)}\n` +
         `排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
         `排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
@@ -1221,7 +1222,8 @@
       `  工作经验：${expLabel(config)}\n` +
       `  学历要求：${eduLabel(config)}\n` +
       `  薪资范围：${salaryLabel(config)}\n` +
-      `  岗位关键词：${config.keywords.include.join(' / ') || '(不限制)'}\n` +
+      `  岗位关键词：${config.keywords.include.join(' / ') || '(不限制)'}${config.keywords.titleOnly ? '（仅标题）' : ''}\n` +
+      `  职能过滤：${filterLabel(config)}\n` +
       `  排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
       `  排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
       `  过滤猎头：${config.excludeHeadhunter === false ? '关' : '开'}\n` +
@@ -1527,6 +1529,23 @@
     const levels = (typeof EDUCATION_LEVELS !== 'undefined') ? EDUCATION_LEVELS : [];
     const mine = levels.find(l => l.code === e.level);
     return mine ? `${mine.label}（过滤更高要求）` : '不限';
+  }
+
+  /** 职能/技术栈过滤的中文描述 */
+  function filterLabel(cfg) {
+    const parts = [];
+    const bl = (cfg && cfg.titleBlocklist) || {};
+    parts.push(bl.enabled === false ? '职能黑名单关' : '职能黑名单开');
+    const ts = (cfg && cfg.techStackExclude) || {};
+    if (ts.enabled && Array.isArray(ts.stacks) && ts.stacks.length) {
+      const stacks = (typeof TECH_STACKS !== 'undefined') ? TECH_STACKS : [];
+      const labels = ts.stacks.map(code => (stacks.find(s => s.code === code) || {}).label || code);
+      parts.push('排除 ' + labels.join('/'));
+    } else {
+      parts.push('技术栈不限');
+    }
+    if (cfg && cfg.keywords && cfg.keywords.titleOnly) parts.push('关键词只匹配标题');
+    return parts.join('，');
   }
 
   /** 工作地点的中文描述（含「只限实习」） */

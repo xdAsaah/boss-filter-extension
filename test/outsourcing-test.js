@@ -222,7 +222,7 @@ const BASE_CFG = {
     });
     const cfg2 = await S.getConfig();
     assert(cfg2.excludeOutsourcing === true, 'v8→v9 迁移：补上 excludeOutsourcing = true');
-    assert(cfg2._schema === 12, 'schema 推进到 12', String(cfg2._schema));
+    assert(cfg2._schema === 13, 'schema 推进到 13', String(cfg2._schema));
 
     // 用户手动关掉过 → 不被迁移覆盖
     Object.assign(sync, { _schema: 8, excludeOutsourcing: false });
