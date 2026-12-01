@@ -307,19 +307,48 @@ const BossFilter = {
   // ==================== 卡片解析 ====================
 
   /** 智能解析单个岗位卡片 */
+  /**
+   * 把 BOSS 自定义字体渲染出来的「私用区字符」还原成 ASCII 数字
+   *
+   * ★ 这是一个必须处理的反爬细节：
+   *   BOSS 把薪资等数字用自定义字体渲染，DOM 里存的不是 "300" 而是
+   *   U+E033 U+E031 U+E031 这类私用区码位。textContent 拿到的是这些字符，
+   *   正则 /(\d+)/ 完全匹配不到 → parseSalary 返回 min=0 → 薪资筛选静默失效。
+   *
+   *   实测映射（test/salary-dom-probe.js + 真实数据）：
+   *     U+E031 → '0'   U+E032 → '1'   ……   U+E03A → '9'
+   *   即 code - 0xE031 + 0x30。
+   *
+   * 未知的私用区字符保持原样，避免误伤。
+   */
+  normalizePrivateChars(s) {
+    const str = String(s == null ? '' : s);
+    if (!/[\uE000-\uF8FF]/.test(str)) return str;
+    return str.replace(/[\uE000-\uF8FF]/g, (ch) => {
+      const code = ch.codePointAt(0);
+      if (code >= 0xE031 && code <= 0xE03A) {
+        return String.fromCharCode(0x30 + (code - 0xE031));
+      }
+      return ch;
+    });
+  },
+
   parseJobCard(card) {
     if (card._bossParsed) return card._bossParsed;
 
-    const text = (card.textContent || '').trim();
+    // ★ 先还原私用区数字，否则薪资/经验标签里的数字全变空白
+    const text = this.normalizePrivateChars(card.textContent || '').trim();
 
     // 从内部链接找岗位详情 URL
     const links = card.querySelectorAll('a');
     let jobDetailUrl = '';
     for (const a of links) {
-      if (/job_detail|jobdetail|job-detail/i.test(a.href || '') ||
+      const href = a.href || '';
+      // ★ 只认真正的详情页链接；javascript:; / # 之类不算
+      if (/\/job_detail\/[0-9a-zA-Z]/.test(href) ||
           a.getAttribute('ka')?.startsWith?.('job_detail') ||
-          a.getAttribute('data-url')?.includes?.('job_detail')) {
-        jobDetailUrl = a.href || a.getAttribute('data-url') || '';
+          /job_detail/.test(a.getAttribute('data-url') || '')) {
+        jobDetailUrl = href || a.getAttribute('data-url') || '';
         break;
       }
     }
@@ -334,7 +363,8 @@ const BossFilter = {
     // 薪资优先取专用元素；拿不到就在整卡文本里用「薪资正则」抠片段。
     // ★ 绝不要把整卡文本直接丢给 parseSalary —— 卡片里的「1-3年」「5天/周」
     //   会被区间正则当成薪资，既污染 salaryText 又可能把岗位误杀。
-    let salaryText = this.getText(S.cardSalary, card);
+    // ★ 专用元素里的数字是私用区字符，必须归一化后再解析。
+    let salaryText = this.normalizePrivateChars(this.getText(S.cardSalary, card));
     if (!salaryText) salaryText = this._extractSalary(text);
     const salary = this.parseSalary(salaryText);
 
@@ -767,7 +797,9 @@ const BossFilter = {
    */
   parseSalary(text) {
     if (!text) return { min: 0, max: 0, unit: 'unknown' };
-    const clean = String(text).replace(/·\s*\d+\s*薪/g, '').replace(/\s+/g, '');
+    // ★ 兜底再归一化一次：外部（结果回放、离线分析）可能直接传原始文本过来
+    const src = this.normalizePrivateChars(String(text));
+    const clean = src.replace(/·\s*\d+\s*薪/g, '').replace(/\s+/g, '');
     const unit = this.detectSalaryUnit(clean);
 
     let min = 0, max = 0;
@@ -1098,6 +1130,16 @@ const BossFilter = {
   applyFilter(card, cfg) {
     // ---- 层1：卡片级硬过滤（不通过直接淘汰，不需要深度扫描）----
 
+    // -1. 卡片本身无效：没有真实的岗位详情链接。
+    //     某些页面上 `[class*="job-card"]` 会误命中详情面板 / 推荐位，
+    //     解析出来的 jobId 是「标题_公司」拼的、链接是 javascript:;，
+    //     这种必须直接淘汰，否则会污染筛选结果。
+    if (card.jobDetailUrl && !/\/job_detail\//.test(card.jobDetailUrl)) {
+      card.matched = false;
+      card.matchReason = '无效卡片（不是岗位详情链接）';
+      return;
+    }
+
     // 0. 已沟通过（默认开）：搜索推荐很容易反复推同一批岗位，先剔掉聊过的
     if (cfg.skipContacted !== false && this.isContacted(card, cfg)) {
       card.matched = false;
@@ -1343,7 +1385,8 @@ const BossFilter = {
 
   getText(selectors, parent = document) {
     const el = this.query(selectors, parent);
-    return el ? el.textContent.trim() : '';
+    // ★ 统一还原私用区数字：标签、薪资、甚至「3天前」这类文本里都可能是私用区字符
+    return el ? this.normalizePrivateChars(el.textContent).trim() : '';
   },
 
   /** 多选择器取所有命中元素的文本数组（去重、去空） */
@@ -1354,7 +1397,7 @@ const BossFilter = {
       try { els = parent.querySelectorAll(sel); } catch (e) { continue; }
       if (!els || els.length === 0) continue;
       els.forEach(el => {
-        const t = (el.textContent || '').trim();
+        const t = this.normalizePrivateChars(el.textContent || '').trim();
         if (t && t.length <= 20) out.push(t);
       });
       if (out.length > 0) break;   // 命中就不再尝试后面的选择器
