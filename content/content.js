@@ -1481,10 +1481,16 @@
       const res = await BossApply.applyOne(r);
       if (res.success) {
         if (res.already) {
-          // 详情页说早就聊过了 → 退回乐观计数
-          await BossStorage.unmarkAppliedJob(r.jobId);
-          dailyDone--;
-          addLog(`已是沟通状态（未占用今日额度）：${r.title}`, 'info');
+          if (res.keepMark) {
+            // 同一 HR 换新职位 → 弹「已沟通过，是否继续沟通」→ 已跳过
+            // 保留占坑，下次筛选不再重复触发
+            addLog(`已沟通过（已跳过，不再重复尝试）：${r.title}`, 'info');
+          } else {
+            // 详情页说早就聊过了 → 退回乐观计数
+            await BossStorage.unmarkAppliedJob(r.jobId);
+            dailyDone--;
+            addLog(`已是沟通状态（未占用今日额度）：${r.title}`, 'info');
+          }
         } else {
           done++;
           addLog(`✅ 已投递：${r.title}`, 'success');

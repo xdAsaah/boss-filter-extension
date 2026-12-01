@@ -264,11 +264,19 @@ const BossAutoPilot = {
 
         if (res.success) {
           if (res.already) {
-            // 详情页说早就聊过了 → 没真的投出去，把刚才乐观加的计数退回来
-            this.state.applied--;
-            dailyDone--;
-            this.state.skipped++;
-            this.log(`已经是沟通过的状态：${card.title}`, 'info');
+            if (res.keepMark) {
+              // 同一 HR 换新职位，弹出「已沟通过，是否继续沟通」→ 已跳过。
+              // 保留占坑：下次筛选直接排除，不再重复触发这个弹窗。
+              this.state.skipped++;
+              consecutiveFail = 0;
+              this.log(`已沟通过（已跳过，不再重复尝试）：${card.title}`, 'info');
+            } else {
+              // 详情页说早就聊过了 → 没真的投出去，把刚才乐观加的计数退回来
+              this.state.applied--;
+              dailyDone--;
+              this.state.skipped++;
+              this.log(`已经是沟通过的状态：${card.title}`, 'info');
+            }
           } else {
             consecutiveFail = 0;
             this.log(`✅ 已投递：${card.title}（今日 ${dailyDone}${dailyLimit ? '/' + dailyLimit : ''}）`, 'success');

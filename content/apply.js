@@ -318,6 +318,11 @@ const BossApply = {
     // 这种情况会话很可能已经建立，所以保留占坑、不重投。
     if (!res) return { success: false, ambiguous: true, started: true, reason: '详情页处理超时（结果不明）' };
     if (res.reason === 'already') return { success: true, reason: 'already', already: true };
+    // ★ 同一 HR 换新职位 → 弹出「已沟通过，是否继续沟通」→ 已跳过（点了取消）。
+    //   keepMark=true：保留「已投递」占坑，下次筛选直接跳过，不再重复触发这个弹窗。
+    if (res.reason === 'dup_contact') {
+      return { success: true, reason: 'dup_contact', already: true, keepMark: true };
+    }
     return { success: !!res.success, reason: res.reason || '' };
   },
 
