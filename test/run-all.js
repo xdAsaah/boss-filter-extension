@@ -54,6 +54,7 @@ const suites = [
   ['去重/每日上限测试', 'dedup-daily-test.js'],
   ['停止/间隔测试', 'autosearch-stop-test.js'],
   ['外包/间隔设置测试', 'outsourcing-test.js'],
+  ['猎头/地点测试', 'headhunter-location-test.js'],
   ['薪资双区间/筛满即止测试', 'dual-salary-autofill-test.js'],
   ['popup界面测试', 'popup-experience-ui.js'],
 ];

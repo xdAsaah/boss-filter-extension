@@ -16,6 +16,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $keywordsExclude = document.getElementById('keywordsExclude');
   const $companyBlacklist = document.getElementById('companyBlacklist');
   const $toggleExcludeOutsourcing = document.getElementById('toggleExcludeOutsourcing');
+  const $toggleExcludeHeadhunter = document.getElementById('toggleExcludeHeadhunter');
   const $toggleExperience = document.getElementById('toggleExperience');
   const $experienceBox = document.getElementById('experienceBox');
   const $experienceHint = document.getElementById('experienceHint');
@@ -27,6 +28,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $toggleLocation = document.getElementById('toggleLocation');
   const $locationCities = document.getElementById('locationCities');
   const $locationDistricts = document.getElementById('locationDistricts');
+  const $toggleLocationInternOnly = document.getElementById('toggleLocationInternOnly');
   const $toggleSalary = document.getElementById('toggleSalary');
   const $salaryDayMin = document.getElementById('salaryDayMin');
   const $salaryDayMax = document.getElementById('salaryDayMax');
@@ -199,6 +201,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $keywordsExclude.value = config.keywords.exclude.join(', ');
     $companyBlacklist.value = (config.companyBlacklist || []).join(', ');
     $toggleExcludeOutsourcing.checked = config.excludeOutsourcing !== false;
+    $toggleExcludeHeadhunter.checked = config.excludeHeadhunter !== false;
 
     // Experience
     const exp = config.experience || { enabled: true, values: defaultExperienceCodes() };
@@ -213,6 +216,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $toggleLocation.checked = config.location.enabled;
     $locationCities.value = config.location.cities.join(', ');
     $locationDistricts.value = config.location.districts.join(', ');
+    $toggleLocationInternOnly.checked = config.location.internOnly === true;
 
     // Salary
     $toggleSalary.checked = config.salary.enabled;
@@ -262,6 +266,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       companyBlacklist: parseKeywords($companyBlacklist.value),
       excludeOutsourcing: $toggleExcludeOutsourcing.checked,
+      excludeHeadhunter: $toggleExcludeHeadhunter.checked,
       experience: {
         enabled: $toggleExperience.checked,
         values: readExperienceSelection()
@@ -273,7 +278,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       location: {
         enabled: $toggleLocation.checked,
         cities: parseKeywords($locationCities.value),
-        districts: parseKeywords($locationDistricts.value)
+        districts: parseKeywords($locationDistricts.value),
+        internOnly: $toggleLocationInternOnly.checked
       },
       salary: {
         enabled: $toggleSalary.checked,

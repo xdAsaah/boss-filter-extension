@@ -704,6 +704,38 @@ const BossFilter = {
     return new Set(valid);
   },
 
+  /**
+   * 这个岗位是否要「跳过地点检查」
+   *
+   * 只在 location.internOnly = true 时有意义：
+   *   实习岗  → 检查地点（返回 false）
+   *   全职岗  → 不限地点（返回 true）
+   *   判不出  → 不限地点（返回 true，失败放行）
+   *
+   * ★ 判断岗位是否「实习」的顺序：
+   *   1. 卡片自己判定出的 jobType === 'intern' → 是
+   *   2. 判定为 'fulltime' → 不是
+   *   3. 判不出（unknown）时，看本轮搜索是否已按「实习」筛选
+   *      （URL 带 jobType=1902，或配置里就勾了「只要实习」）→ 视为实习
+   *      否则视为「不是实习」，不限制地点。
+   *   否则会出现：服务端筛出的实习岗因薪资解析失败被判 unknown，
+   *   于是地点限制整个失效 —— 那就不符合「实习要本地」的初衷了。
+   */
+  skipLocationByJobType(card, cfg) {
+    const loc = (cfg && cfg.location) || {};
+    if (!loc.internOnly) return false;          // 没开「只限实习」→ 正常检查
+
+    if (card.jobType === 'intern') return false;   // 实习 → 要检查
+    if (card.jobType === 'fulltime') return true;  // 全职 → 不检查
+
+    // unknown：看本轮搜索是否按实习筛选
+    const serverIntern = cfg && cfg._serverJobType === '1902';
+    const wantIntern = cfg && cfg.jobType && cfg.jobType.enabled && cfg.jobType.value === 'intern';
+    if (serverIntern || wantIntern) return false;  // 本页就是实习岗 → 要检查
+
+    return true;                                   // 真判不出 → 不限地点
+  },
+
   // ==================== 薪资解析 ====================
 
   /**
@@ -921,6 +953,33 @@ const BossFilter = {
     return '';
   },
 
+  /**
+   * 判断一家公司是否属于「猎头 / 招聘中介」
+   *
+   * 依据 utils/storage.js 的 HEADHUNTER_* 两张表。
+   * 与 detectOutsourcing 是**两套独立规则**，对应两个独立开关：
+   *   外包 = 你去甲方驻场、合同签在外包公司
+   *   猎头 = 中介替甲方招人，岗位其实是甲方的
+   *
+   * @returns {string} 命中的词；未命中返回 ''
+   */
+  detectHeadhunter(company) {
+    const name = String(company || '').trim();
+    if (!name) return '';
+    const upper = name.toUpperCase();
+
+    const patterns = (typeof HEADHUNTER_PATTERNS !== 'undefined') ? HEADHUNTER_PATTERNS : [];
+    for (const p of patterns) {
+      if (upper.includes(String(p).toUpperCase())) return p;
+    }
+
+    const companies = (typeof HEADHUNTER_COMPANIES !== 'undefined') ? HEADHUNTER_COMPANIES : [];
+    for (const c of companies) {
+      if (upper.includes(String(c).toUpperCase())) return c;
+    }
+    return '';
+  },
+
   // ==================== HR活跃度 ====================
 
   parseHrActivity(text) {
@@ -1002,6 +1061,16 @@ const BossFilter = {
       }
     }
 
+    // 2.2 过滤猎头 / 招聘中介（默认开，独立于上面的外包开关）
+    if (cfg.excludeHeadhunter !== false) {
+      const hit = this.detectHeadhunter(card.company);
+      if (hit) {
+        card.matched = false;
+        card.matchReason = `过滤猎头: ${card.company}（命中「${hit}」）`;
+        return;
+      }
+    }
+
     // 2.6 求职类型（实习 / 全职）
     //     只认「判定出来的类型」，判不出来（unknown）一律放行，避免误杀。
     //     ★ 若本轮搜索 URL 已带 jobType 参数（BOSS 服务端已按该类型筛过），
@@ -1053,23 +1122,30 @@ const BossFilter = {
     }
 
     // 4. 工作地点
+    //    ★ internOnly：地点限制只对**实习岗**生效，全职岗不限地点
+    //      （实习要通勤必须本地；全职可以投外地/远程）
     if (cfg.location.enabled && cfg.location.cities.length > 0) {
-      const cityMatch = cfg.location.cities.some(c =>
-        card.location.includes(c)
-      );
-      if (!cityMatch) {
-        card.matched = false;
-        card.matchReason = `地点不匹配: ${cfg.location.cities.join(', ')}`;
-        return;
-      }
-      if (cfg.location.districts.length > 0) {
-        const districtMatch = cfg.location.districts.some(d =>
-          card.location.includes(d)
+      if (this.skipLocationByJobType(card, cfg)) {
+        // 该岗位不需要检查地点 → 跳过整段
+        card.locationExempt = true;
+      } else {
+        const cityMatch = cfg.location.cities.some(c =>
+          card.location.includes(c)
         );
-        if (!districtMatch) {
+        if (!cityMatch) {
           card.matched = false;
-          card.matchReason = `区域不匹配: ${cfg.location.districts.join(', ')}`;
+          card.matchReason = `地点不匹配: ${cfg.location.cities.join(', ')}`;
           return;
+        }
+        if (cfg.location.districts.length > 0) {
+          const districtMatch = cfg.location.districts.some(d =>
+            card.location.includes(d)
+          );
+          if (!districtMatch) {
+            card.matched = false;
+            card.matchReason = `区域不匹配: ${cfg.location.districts.join(', ')}`;
+            return;
+          }
         }
       }
     }

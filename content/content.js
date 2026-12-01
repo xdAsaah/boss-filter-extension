@@ -1012,9 +1012,10 @@
         `工作经验：${expLabel(config)}\n` +
         `薪资范围：${salaryLabel(config)}\n` +
         `岗位关键词：${grep}\n` +
-        `工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
+        `工作地点：${locationLabel(config)}\n` +
         `排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
         `排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
+        `过滤猎头：${config.excludeHeadhunter === false ? '关' : '开'}\n` +
         `已沟通过滤：${contactedLabel(config)}\n` +
         `投递上限：${limit > 0 ? limit + ' 个（本轮）' : '本轮不限'} / ${dailyLimit > 0 ? dailyLimit + ' 个（每日）' : '每日不限'}\n` +
         `今日已投：${dailyDone}${dailyLimit > 0 ? ' / ' + dailyLimit : ''}\n` +
@@ -1221,8 +1222,9 @@
       `  岗位关键词：${config.keywords.include.join(' / ') || '(不限制)'}\n` +
       `  排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
       `  排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
+      `  过滤猎头：${config.excludeHeadhunter === false ? '关' : '开'}\n` +
       `  HR活跃度：${config.hrActivity.enabled ? config.hrActivity.minLevel : '关闭'}\n` +
-      `  工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
+      `  工作地点：${locationLabel(config)}\n` +
       `  已沟通过滤：${contactedLabel(config)}\n\n` +
       `${targetText}\n` +
       (config.apply.autoApplyAfterSearch !== false
@@ -1467,6 +1469,14 @@
     const a = Number(cfg && cfg.apply && cfg.apply.intervalMin) || 1;
     const b = Number(cfg && cfg.apply && cfg.apply.intervalMax) || a;
     return a === b ? `${a} 秒` : `${a}-${b} 秒（随机）`;
+  }
+
+  /** 工作地点的中文描述（含「只限实习」） */
+  function locationLabel(cfg) {
+    const loc = (cfg && cfg.location) || {};
+    if (!loc.enabled || !(loc.cities || []).length) return '不限';
+    const base = loc.cities.join('/');
+    return loc.internOnly ? base + '（仅实习岗）' : base;
   }
 
   /** 工作经验的中文描述 */

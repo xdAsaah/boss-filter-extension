@@ -203,6 +203,31 @@ function assert(cond, label, detail) {
   await new Promise(r => setTimeout(r, 300));
   assert(store.apply.autoApplyAfterSearch === false, '取消勾选后被保存为 false', String(store.apply.autoApplyAfterSearch));
 
+  console.log('\n【UI】过滤猎头');
+  const hhCb = doc.getElementById('toggleExcludeHeadhunter');
+  assert(!!hhCb, '存在「过滤猎头」勾选项');
+  assert(hhCb.checked === true, '默认勾选');
+  assert(store.excludeHeadhunter === true, '保存后 excludeHeadhunter = true', String(store.excludeHeadhunter));
+  hhCb.checked = false;
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.excludeHeadhunter === false, '取消勾选后被保存为 false', String(store.excludeHeadhunter));
+  // 与外包开关相互独立
+  assert(store.excludeOutsourcing === false && store.excludeHeadhunter === false,
+    '外包与猎头是两个独立字段', `外包=${store.excludeOutsourcing} 猎头=${store.excludeHeadhunter}`);
+
+  console.log('\n【UI】地点只限实习');
+  doc.getElementById('toggleLocation').checked = true;
+  doc.getElementById('locationCities').value = '杭州';
+  const locInternCb = doc.getElementById('toggleLocationInternOnly');
+  assert(!!locInternCb, '存在「地点限制只对实习岗生效」勾选项');
+  assert(locInternCb.checked === false, '默认不勾选');
+  locInternCb.checked = true;
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.location.internOnly === true, '勾选后被保存为 true', String(store.location.internOnly));
+  assert(store.location.cities.join(',') === '杭州', '城市一并保存', store.location.cities.join(','));
+
   console.log('\n' + '-'.repeat(56));
   console.log(failed === 0
     ? `\x1b[32mpopup UI 测试: ${passed} 通过, 0 失败\x1b[0m`

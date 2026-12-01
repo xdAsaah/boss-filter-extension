@@ -123,9 +123,19 @@
           <span><b>排除外包 / 人力中介公司</b>（推荐）</span>
         </label>
         <p class="hint">
-          按公司名识别：命中「外包 / 劳务 / 派遣 / 人力 / 猎头」等字眼，
+          按公司名识别：命中「外包 / 劳务 / 派遣 / 人力资源 / BPO」等字眼，
           或属于常见外包公司（中软国际、软通动力、文思海辉、博彦、法本…）就跳过。<br>
           只认公司名、不看 JD，尽量不误杀；如果误伤了你的目标公司，把上面这个勾去掉即可。
+        </p>
+
+        <label class="checkline" style="margin-top:10px">
+          <input type="checkbox" id="toggleExcludeHeadhunter" checked>
+          <span><b>过滤猎头 / 招聘中介</b>（推荐）</span>
+        </label>
+        <p class="hint">
+          独立于上面的「外包」开关。命中「猎头 / 招聘服务 / 人才推荐」等字眼，
+          或属于常见猎头公司（锐仕方达、科锐、万宝盛华、任仕达、米高蒲志…）就跳过。<br>
+          外包 = 你去甲方驻场、合同签在外包公司；猎头 = 中介替甲方招人。有人接受前者不接受后者，所以拆成两个开关。
         </p>
       </div>
 
@@ -159,6 +169,16 @@
         <input type="text" id="locationCities" placeholder="北京, 上海, 深圳">
         <label class="input-label">区域（可选）</label>
         <input type="text" id="locationDistricts" placeholder="朝阳区, 浦东新区">
+
+        <label class="checkline" style="margin-top:10px">
+          <input type="checkbox" id="toggleLocationInternOnly">
+          <span><b>地点限制只对实习岗生效</b>（全职岗不限地点）</span>
+        </label>
+        <p class="hint">
+          勾上后：判定为<b>实习</b>的岗位必须匹配上面的城市/区域；<br>
+          判定为<b>全职</b>的岗位不看地点（可以投外地、远程）。判不出岗位类型的一律不限地点，不会误杀。<br>
+          关掉则所有岗位都按地点筛。
+        </p>
       </div>
 
       <!-- Salary -->

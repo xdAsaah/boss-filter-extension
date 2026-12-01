@@ -49,6 +49,10 @@ const Storage = {
     // 排除外包 / 人力中介公司（默认开）
     //   命中规则见下方 OUTSOURCING_* 两张表：特征词 + 知名外包公司名单
     excludeOutsourcing: true,
+    // 过滤猎头 / 招聘中介（默认开）—— 与「排除外包」是**两个独立开关**
+    //   外包 = 你去甲方驻场、合同签在外包公司；猎头 = 中介替甲方招人。
+    //   有人接受外包但不接受猎头，所以拆开控制。
+    excludeHeadhunter: true,
     // 已沟通过滤：搜索推荐很容易反复推同一批岗位，默认剔掉聊过的
     skipContacted: true,        // 用本地投递记录排除已沟通岗位（零成本，默认开）
     checkDetailApplied: false,  // 额外逐条拉详情页确认「已沟通」（能覆盖手动聊过的，但慢）
@@ -61,7 +65,11 @@ const Storage = {
     location: {
       enabled: false,
       cities: [],        // ['北京', '上海', ...]
-      districts: []      // ['朝阳区', '浦东新区', ...]
+      districts: [],     // ['朝阳区', '浦东新区', ...]
+      // 地点限制只对**实习岗**生效（全职岗不限地点）
+      //   场景：实习要通勤、必须本地；全职可以投外地/远程。
+      //   判定不出岗位类型的，一律不限（失败放行）。
+      internOnly: false
     },
     // 薪资：日薪 / 月薪两套阈值**同时生效**
     //   日薪岗（实习）按 day 阈值判，月薪岗（全职）按 month 阈值判，互不干扰。
@@ -186,7 +194,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 10,
+  SCHEMA: 11,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -255,8 +263,10 @@ const Storage = {
    * v7 → v8：投递间隔默认值 3-6 秒 → 1 秒（用户要求更快）。
    * v8 → v9：新增「排除外包公司」（默认开）；投递间隔改为单个数值
    *         （UI 只让用户填一个数，内部仍存 intervalMin/Max 以保持兼容）。
-   * v9 → v10：薪资改成日薪/月薪两套阈值**同时生效**（unit='both'）；
-   *           每日上限 200 → 150；新增「筛满自动投递」。
+    // v9 → v10：薪资改成日薪/月薪两套阈值**同时生效**（unit='both'）；
+    //           每日上限 200 → 150；新增「筛满自动投递」。
+    // v10 → v11：猎头从「排除外包」里拆成独立开关（excludeHeadhunter，默认开）；
+    //           工作地点新增 internOnly（地点限制只对实习岗生效）。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -393,6 +403,17 @@ const Storage = {
     }
     if (typeof config.apply.autoApplyAfterSearch !== 'boolean') {
       config.apply.autoApplyAfterSearch = this.DEFAULTS.apply.autoApplyAfterSearch;
+      changed = true;
+    }
+
+    // v10 → v11：猎头独立开关 + 地点「只限实习」
+    if (typeof config.excludeHeadhunter !== 'boolean') {
+      config.excludeHeadhunter = this.DEFAULTS.excludeHeadhunter;
+      changed = true;
+    }
+    if (!config.location || typeof config.location !== 'object') config.location = {};
+    if (typeof config.location.internOnly !== 'boolean') {
+      config.location.internOnly = this.DEFAULTS.location.internOnly;
       changed = true;
     }
 
@@ -570,7 +591,7 @@ const EXPERIENCE_CODE_V6 = { '01': '101', '08': '108', '02': '102', '03': '103',
  * 这类过于宽泛的词，只保留明确指向外包 / 人力派遣的字眼。
  */
 const OUTSOURCING_PATTERNS = [
-  '外包', '劳务', '派遣', '猎头', '中介',
+  '外包', '劳务', '派遣', '中介',
   '人力资源', '人力服务', '人才服务', '人力资本',
   'BPO', 'RPO', '人力外包', '劳务派遣',
 ];
@@ -580,12 +601,34 @@ const OUTSOURCING_PATTERNS = [
  *
  * 这些公司常年大批量外派到甲方驻场，岗位描述往往和实际工作不符，
  * 是求职者最常想过滤掉的一类。名单不追求完整，覆盖最常见的即可。
+ *
+ * ★ 「猎头」相关公司不在这里 —— 见下方 HEADHUNTER_*，两者是独立开关。
  */
 const OUTSOURCING_COMPANIES = [
   '中软国际', '中软', '软通动力', '软通', '文思海辉', '文思', '博彦',
   '法本', '佰钧成', '中电金信', '神州数码', '亚信', '纬创', '润和',
   '中科软', '亿达信息', '新致软件', '宝信', '东软', '太极股份',
-  '德科', '任仕达', '上海外服', 'FESCO', '易才', '科锐',
+  '德科', '上海外服', 'FESCO', '易才',
+];
+
+/**
+ * 猎头 / 招聘中介的识别依据（独立于「外包」开关）
+ *
+ * 猎头和外包是两回事：外包是「你去甲方驻场，合同签在外包公司」，
+ * 猎头是「中介替甲方招人，岗位其实是甲方的」。有人接受外包但不接受猎头。
+ *
+ * 判定同样只看公司名，保守匹配。
+ */
+const HEADHUNTER_PATTERNS = [
+  '猎头', '猎聘', '招聘服务', '人才推荐', '人才寻访', '人才咨询',
+  '人才中介', '招聘中介', '人才招聘',
+];
+
+/** 知名猎头 / 招聘服务公司 */
+const HEADHUNTER_COMPANIES = [
+  '锐仕方达', '科锐', '万宝盛华', '任仕达', '米高蒲志', '瀚纳仕',
+  '光辉国际', '海德思哲', '罗盛', '伯乐', '嘉驰', '展动力', '沃锐',
+  '猎上网', 'CGP', '仲望咨询', '华德士', '安拓', '大瀚',
 ];
 
 /** 简单深合并 */

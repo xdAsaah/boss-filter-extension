@@ -330,7 +330,7 @@ console.log('\n【T6】配置迁移 v4 → v5');
     assert(cfg.experience !== undefined, 'v4 → v5：补上 experience 字段');
     assert(cfg.experience.enabled === true, '经验筛选默认开启');
     assert(cfg.experience.values.join(',') === '101,108,102,103', '默认集合 = 101/108/102/103', cfg.experience.values.join(','));
-    assert(cfg._schema === 10, 'schema 推进到 10', String(cfg._schema));
+    assert(cfg._schema === 11, 'schema 推进到 11', String(cfg._schema));
     assert(cfg.jobType.value === 'fulltime', '其它配置不受影响');
 
     // 再读一次：应稳定（幂等），且不再重复迁移
@@ -370,7 +370,7 @@ console.log('\n【T6】配置迁移 v4 → v5');
     const cfg8 = await Storage.getConfig();
     assert(cfg8.experience.values.join(',') === '101,108,102,103',
       'v6 两位码自动迁成三位码', cfg8.experience.values.join(','));
-    assert(cfg8._schema === 10, '迁移后 schema = 10', String(cfg8._schema));
+    assert(cfg8._schema === 11, '迁移后 schema = 11', String(cfg8._schema));
 
     // 全部 8 档都要能迁
     store._schema = 6;

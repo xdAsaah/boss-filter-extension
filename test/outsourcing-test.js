@@ -75,12 +75,11 @@ const BASE_CFG = {
   {
     const { F } = bootFilter();
 
-    // 特征词命中
+    // 特征词命中（★ 猎头已拆成独立开关，不在这里测，见 headhunter-test.js）
     const 特征 = [
       ['某某信息技术外包有限公司', '外包'],
       ['上海蓝海人力资源有限公司', '人力'],
       ['诚联劳务派遣有限公司', '劳务'],
-      ['锐仕方达猎头', '猎头'],
       ['XX人才服务集团', '人才服务'],
     ];
     for (const [name, want] of 特征) {
@@ -223,7 +222,7 @@ const BASE_CFG = {
     });
     const cfg2 = await S.getConfig();
     assert(cfg2.excludeOutsourcing === true, 'v8→v9 迁移：补上 excludeOutsourcing = true');
-    assert(cfg2._schema === 10, 'schema 推进到 10', String(cfg2._schema));
+    assert(cfg2._schema === 11, 'schema 推进到 11', String(cfg2._schema));
 
     // 用户手动关掉过 → 不被迁移覆盖
     Object.assign(sync, { _schema: 8, excludeOutsourcing: false });
