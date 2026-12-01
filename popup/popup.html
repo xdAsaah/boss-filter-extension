@@ -170,19 +170,27 @@
             <span class="slider"></span>
           </label>
         </div>
-        <label class="input-label">计价单位</label>
-        <select id="salaryUnit">
-          <option value="auto">自动（跟随求职类型）</option>
-          <option value="day">日薪 · 元/天（实习）</option>
-          <option value="month">月薪 · K/月（全职）</option>
-        </select>
+        <label class="input-label">实习日薪（元/天）</label>
         <div class="range-row">
-          <input type="number" id="salaryMin" placeholder="最低" min="0" max="20000">
+          <input type="number" id="salaryDayMin" placeholder="最低" min="0" max="2000">
           <span class="range-sep">—</span>
-          <input type="number" id="salaryMax" placeholder="最高" min="0" max="20000">
-          <span class="unit" id="salaryUnitLabel">元/天</span>
+          <input type="number" id="salaryDayMax" placeholder="最高" min="0" max="2000">
+          <span class="unit">元/天</span>
         </div>
-        <p class="hint" id="salaryHint">填 100 与 400 表示只留 100~400 元/天的岗位；留 0 表示该端不限</p>
+
+        <label class="input-label" style="margin-top:10px">全职月薪（K/月）</label>
+        <div class="range-row">
+          <input type="number" id="salaryMonthMin" placeholder="最低" min="0" max="1000">
+          <span class="range-sep">—</span>
+          <input type="number" id="salaryMonthMax" placeholder="最高" min="0" max="1000">
+          <span class="unit">K/月</span>
+        </div>
+
+        <p class="hint">
+          两套区间<b>同时生效</b>：日薪岗（实习）按上面的区间判，月薪岗（全职）按下面的区间判，互不干扰。<br>
+          某一套留空或填 0 = 该单位不限制（例如只想筛全职，就把日薪两格清空）。<br>
+          薪资解析不出来的岗位一律放行，不会误杀。
+        </p>
       </div>
 
       <!-- 已沟通过滤 -->
@@ -226,15 +234,24 @@
       </div>
       <div class="section">
         <h3>📊 每日上限</h3>
-        <input type="number" id="applyDailyLimit" min="0" max="999" value="200" placeholder="0 = 不限">
+        <input type="number" id="applyDailyLimit" min="0" max="999" value="150" placeholder="0 = 不限">
         <span class="unit">个岗位 / 天</span>
         <p class="hint">
-          按本地日期计算，<b>跨天自动归零</b>。与上面的「单次上限」不同：单次上限只限制本轮，
+          按本地日期计算，<b>跨天自动归零</b>。与下面的「单次上限」不同：单次上限只限制本轮，
           关掉面板再点一次就重置；每日上限是「今天一共投多少」，才是真正兜住 BOSS 每日沟通额度的那道闸。<br>
           公开资料：BOSS 免费账号约 40-100 沟通/天，会员 50-200，<b>次日 0 点重置</b>。
-          设 200 偏高，建议留有余量（很多人建议 70 以内），免得遇到心仪岗位时提示「今日已达上限」。
+          设 150 偏高，遇到心仪岗位前建议留点余量。
         </p>
-        <div class="daily-stat" id="dailyStat">今日已投：<b id="dailyCount">0</b> / <span id="dailyLimitLabel">200</span></div>
+        <div class="daily-stat" id="dailyStat">今日已投：<b id="dailyCount">0</b> / <span id="dailyLimitLabel">150</span></div>
+
+        <label class="checkline" style="margin-top:10px">
+          <input type="checkbox" id="toggleAutoApplyAfterSearch" checked>
+          <span><b>筛满就自动投递</b>（推荐）</span>
+        </label>
+        <p class="hint">
+          自动搜索会以「今日剩余额度」为目标，<b>筛够数量就停止搜索并立刻开始投递</b>，不用再手动点「查看筛选结果」。<br>
+          关掉它则只汇总结果，由你手动确认后再投。
+        </p>
       </div>
       <div class="section">
         <h3>📊 单次上限（可选）</h3>

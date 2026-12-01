@@ -282,7 +282,7 @@ function bootStorage(initial) {
     assert(cfg.salary.month.min === 10 && cfg.salary.month.max === 50,
       '旧 { min:10, max:50 } 搬进 salary.month', JSON.stringify(cfg.salary.month));
     assert(cfg.salary.day && cfg.salary.day.min === 100, '日薪默认区间补齐（100）', JSON.stringify(cfg.salary.day));
-    assert(cfg.salary.unit === 'auto', '薪资单位默认 auto', cfg.salary.unit);
+    assert(cfg.salary.unit === 'both', '薪资单位默认 both（两套区间同时生效）', cfg.salary.unit);
     assert(cfg.salary.min === undefined && cfg.salary.max === undefined, '扁平旧字段已清理');
     assert(cfg.skipContacted === true, '已沟通过滤默认开启');
     assert(cfg.checkDetailApplied === false, '详情页复核默认关闭（避免默认变慢）');

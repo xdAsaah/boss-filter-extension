@@ -798,34 +798,57 @@ const BossFilter = {
    *   · 没填阈值           → 放行
    *   · 卡片薪资解析不出   → 放行（宁可多留，不可误杀）
    *   · 卡片薪资单位判不出 → 放行
-   *   · 单位明确但不一致   → 淘汰（用户要的就是这个单位）
+   *   · 单位明确但不一致   → 淘汰（仅限「只认某一单位」的模式）
    *   · 单位一致           → 按上下限比对
+   *
+   * ★ unit = 'both'（默认）：日薪岗按 day 阈值、月薪岗按 month 阈值，**两套同时生效**。
+   *   这样实习（元/天）和全职（K/月）可以各设一个区间，不用二选一。
+   *   unit = 'day' / 'month' 保留旧语义：单位不符就直接淘汰。
    */
   checkSalary(card, cfg) {
-    const wantUnit = this.resolveSalaryUnit(cfg);
-    const { min, max } = this.salaryLimits(cfg, wantUnit);
-    if (min <= 0 && max <= 0) return { pass: true };
-
+    const s = (cfg && cfg.salary) || {};
     const sal = (card && card.salary) || {};
     const unit = sal.unit || 'unknown';
-    const wLabel = this.salaryUnitLabel(wantUnit);
 
     if (!sal.min || sal.min <= 0) return { pass: true };        // 解析不出 → 放行
     if (unit === 'unknown') return { pass: true };              // 单位判不出 → 放行
 
+    const mode = s.unit || 'both';
+
+    // ---- both：按卡片自身的单位挑阈值，两套互不干扰 ----
+    if (mode === 'both') {
+      // 只处理日薪 / 月薪；时薪等其它单位不参与薪资筛选（失败放行）
+      if (unit !== 'day' && unit !== 'month') return { pass: true };
+      return this._compareSalary(sal, unit, this.salaryLimits(cfg, unit));
+    }
+
+    // ---- 单一单位模式（兼容旧配置 / 高级用法）----
+    const wantUnit = this.resolveSalaryUnit(cfg);
+    const lim = this.salaryLimits(cfg, wantUnit);
+    if (lim.min <= 0 && lim.max <= 0) return { pass: true };
+
     if (unit !== wantUnit) {
       return {
         pass: false,
-        reason: `薪资单位不符：${sal.min}${this.salaryUnitLabel(unit)}（要的是 ${wLabel}）`,
+        reason: `薪资单位不符：${sal.min}${this.salaryUnitLabel(unit)}（要的是 ${this.salaryUnitLabel(wantUnit)}）`,
       };
     }
+    return this._compareSalary(sal, unit, lim);
+  },
 
+  /** 按阈值比对薪资区间；阈值全为 0 时放行 */
+  _compareSalary(sal, unit, lim) {
+    const { min, max } = lim || { min: 0, max: 0 };
+    if (min <= 0 && max <= 0) return { pass: true };   // 该单位没设阈值 → 放行
+
+    const uLabel = this.salaryUnitLabel(unit);
     const fmt = (v) => (unit === 'month' ? `${v}K` : `${v}`);
+
     if (min > 0 && sal.max > 0 && sal.max < min) {
-      return { pass: false, reason: `薪资低于下限：${fmt(sal.min)}-${fmt(sal.max)}${wLabel} < ${fmt(min)}${wLabel}` };
+      return { pass: false, reason: `薪资低于下限：${fmt(sal.min)}-${fmt(sal.max)}${uLabel} < ${fmt(min)}${uLabel}` };
     }
     if (max > 0 && sal.min > max) {
-      return { pass: false, reason: `薪资高于上限：${fmt(sal.min)}${wLabel} > ${fmt(max)}${wLabel}` };
+      return { pass: false, reason: `薪资高于上限：${fmt(sal.min)}${uLabel} > ${fmt(max)}${uLabel}` };
     }
     return { pass: true };
   },

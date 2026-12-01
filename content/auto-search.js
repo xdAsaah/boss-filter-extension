@@ -256,18 +256,29 @@ const BossAutoSearch = {
     // ★ 新一轮开始，清掉上一轮可能残留的停止标志
     this.stopRequested = false;
 
+    // ★ 本轮目标数量：够了就停，不用把所有关键词都搜一遍
+    //   由调用方（content.js）按「今日剩余额度」算好传进来；
+    //   没传就退化成 MAX_RESULTS（保持旧行为）。
+    const want = Number(config && config._targetCount) || 0;
+    const targetCount = want > 0 ? Math.min(want, this.MAX_RESULTS) : this.MAX_RESULTS;
+
     const task = {
       active: true,
       startedAt: Date.now(),
       tasks,
       taskIndex: 0,
       totalCollected: 0,
+      targetCount,
     };
 
     await this.saveTask(task);
     await this.clearResults();
 
-    this.log(`自动搜索开始：${tasks.length} 组条件（${tasks.map(t => (t.city ? t.city + '·' : '') + (t.keyword || '不限')).join(' / ')}）`, 'success');
+    this.log(
+      `自动搜索开始：${tasks.length} 组条件（${tasks.map(t => (t.city ? t.city + '·' : '') + (t.keyword || '不限')).join(' / ')}）` +
+      `，目标 ${targetCount} 个`,
+      'success'
+    );
 
     // 跳到第一组
     this._navigate(this.urlFor(tasks[0]));
@@ -334,13 +345,24 @@ const BossAutoSearch = {
     }
 
     // 复用 auto-pilot 的 collect 模式：筛选 → 深扫 → 翻页收集
-    const collected = await this.collectAllPages(config, cur);
+    const collected = await this.collectAllPages(
+      config, cur,
+      Number(task.totalCollected) || 0,
+      Number(task.targetCount) || this.MAX_RESULTS
+    );
 
     return await this.advance(task, config, collected);
   },
 
-  /** 在当前搜索页收集所有页的匹配岗位 */
-  async collectAllPages(config, taskItem) {
+  /**
+   * 在当前搜索页收集所有页的匹配岗位
+   *
+   * @param {object} config
+   * @param {object} taskItem 当前这组搜索条件
+   * @param {number} already 之前几组已经收集到的总数
+   * @param {number} target  本轮目标数量（够了就提前收工）
+   */
+  async collectAllPages(config, taskItem, already = 0, target = 0) {
     const collected = [];
 
     // ★ 把「本页 URL 已按该求职类型服务端筛选过」告诉筛选器：
@@ -379,7 +401,11 @@ const BossAutoSearch = {
 
     let page = 0;
     let lastCount = 0;
-    while (page < this.MAX_PAGE_PER_TASK && collected.length < this.MAX_RESULTS) {
+    // 目标：本组收集 + 之前已收集 达到 target 就收工
+    const goal = target > 0 ? target : this.MAX_RESULTS;
+    const reached = () => (already + collected.length) >= goal;
+
+    while (page < this.MAX_PAGE_PER_TASK && collected.length < this.MAX_RESULTS && !reached()) {
       // ★ 停止检查点：用户点「停止」后立刻跳出，不再翻页
       if (this.shouldStop()) {
         this.log('已停止自动搜索，结束本组收集', 'warn');
@@ -388,8 +414,14 @@ const BossAutoSearch = {
 
       const n = await collectOnce();
       page++;
-      this.hooks.progress(`${taskItem.city || '不限'} · ${taskItem.keyword || '不限'} — 已收集 ${collected.length} 个（第 ${page} 页）`);
-      this.log(`第 ${page} 页：本页命中 ${n} 个，累计 ${collected.length} 个`, 'info');
+      this.hooks.progress(`${taskItem.city || '不限'} · ${taskItem.keyword || '不限'} — 已收集 ${already + collected.length}/${goal}（第 ${page} 页）`);
+      this.log(`第 ${page} 页：本页命中 ${n} 个，累计 ${already + collected.length}/${goal} 个`, 'info');
+
+      // ★ 达到目标 → 立刻收工，不再翻页
+      if (reached()) {
+        this.log(`已收集 ${already + collected.length} 个，达到目标 ${goal} 个，停止搜索`, 'success');
+        break;
+      }
 
       // 停止检查点：翻页前
       if (this.shouldStop()) break;
@@ -419,6 +451,21 @@ const BossAutoSearch = {
 
     await this._set({ [this.RESULT_KEY]: merged });
     this.log(`本组新增 ${added.length} 个（去重后累计 ${merged.length} 个）`, 'success');
+
+    // ★ 已经够数了 → 不再搜剩下的关键词组，直接收尾（调用方会接着自动投递）
+    const goal = Number(task.targetCount) || 0;
+    if (goal > 0 && merged.length >= goal) {
+      task.active = false;
+      task.finishedAt = Date.now();
+      await this.saveTask(task);
+      this.isRunning = false;
+      if (config) config._serverJobType = '';
+      if (config) config._serverExperience = '';
+      this.log(`🎯 已筛够 ${merged.length} 个（目标 ${goal}），停止搜索`, 'success');
+      this.hooks.progress('');
+      this.hooks.onFinished(merged);
+      return true;
+    }
 
     // ★ 用户已点停止 → 收尾，但**不再跳下一组**（否则页面会继续被带着跑）
     if (this.shouldStop()) {

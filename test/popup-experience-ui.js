@@ -122,13 +122,13 @@ function assert(cond, label, detail) {
   assert(store.experience.enabled === true, '开关状态一并保存');
   assert(store.companyBlacklist.join(',') === '外包', '其它配置未被破坏');
 
-  assert(store.apply.dailyLimit === 200, '每日上限默认 200 被保存', String(store.apply.dailyLimit));
+  assert(store.apply.dailyLimit === 150, '每日上限默认 150 被保存', String(store.apply.dailyLimit));
 
   console.log('\n【UI】每日上限');
   const dailyInput = doc.getElementById('applyDailyLimit');
   assert(!!dailyInput, '存在「每日上限」输入框');
-  assert(dailyInput.value === '200', '读配置回填 200', dailyInput.value);
-  assert(doc.getElementById('dailyLimitLabel').textContent === '200', '右侧标签显示 200');
+  assert(dailyInput.value === '150', '读配置回填 150', dailyInput.value);
+  assert(doc.getElementById('dailyLimitLabel').textContent === '150', '右侧标签显示 150');
   dailyInput.value = '50';
   dailyInput.dispatchEvent(new w.Event('input'));
   await new Promise(r => setTimeout(r, 80));
@@ -165,6 +165,43 @@ function assert(cond, label, detail) {
   await new Promise(r => setTimeout(r, 300));
   assert(store.apply.intervalMin === 1 && store.apply.intervalMax === 1,
     '清空 → 回到默认 1 秒', `${store.apply.intervalMin}-${store.apply.intervalMax}`);
+
+  console.log('\n【UI】薪资双区间');
+  const salaryEnabled = doc.getElementById('toggleSalary');
+  salaryEnabled.checked = true;
+  doc.getElementById('salaryDayMin').value = '150';
+  doc.getElementById('salaryDayMax').value = '300';
+  doc.getElementById('salaryMonthMin').value = '15';
+  doc.getElementById('salaryMonthMax').value = '30';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+
+  assert(store.salary.unit === 'both', '保存 unit = both（两套同时生效）', store.salary.unit);
+  assert(store.salary.day.min === 150 && store.salary.day.max === 300,
+    '日薪区间 150-300 被保存', JSON.stringify(store.salary.day));
+  assert(store.salary.month.min === 15 && store.salary.month.max === 30,
+    '月薪区间 15-30 被保存', JSON.stringify(store.salary.month));
+  assert(!doc.getElementById('salaryUnit'), '旧的「计价单位」下拉已移除');
+  assert(!doc.getElementById('salaryMin'), '旧的单组输入框已移除');
+
+  // 留空 = 该单位不限制
+  doc.getElementById('salaryDayMin').value = '';
+  doc.getElementById('salaryDayMax').value = '';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.salary.day.min === 0 && store.salary.day.max === 0,
+    '日薪留空 → 0,0（该单位不限制）', JSON.stringify(store.salary.day));
+  assert(store.salary.month.min === 15, '月薪区间不受影响', JSON.stringify(store.salary.month));
+
+  console.log('\n【UI】筛满自动投递');
+  const autoCb = doc.getElementById('toggleAutoApplyAfterSearch');
+  assert(!!autoCb, '存在「筛满就自动投递」勾选项');
+  assert(autoCb.checked === true, '默认勾选');
+  assert(store.apply.autoApplyAfterSearch === true, '保存后为 true', String(store.apply.autoApplyAfterSearch));
+  autoCb.checked = false;
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.apply.autoApplyAfterSearch === false, '取消勾选后被保存为 false', String(store.apply.autoApplyAfterSearch));
 
   console.log('\n' + '-'.repeat(56));
   console.log(failed === 0

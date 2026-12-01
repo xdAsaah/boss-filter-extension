@@ -63,10 +63,12 @@ const Storage = {
       cities: [],        // ['北京', '上海', ...]
       districts: []      // ['朝阳区', '浦东新区', ...]
     },
-    // 薪资：日薪 / 月薪两套阈值分开存，切换单位不会互相覆盖
+    // 薪资：日薪 / 月薪两套阈值**同时生效**
+    //   日薪岗（实习）按 day 阈值判，月薪岗（全职）按 month 阈值判，互不干扰。
+    //   unit = 'both' 时两套都接受；也可强制只认某一单位。
     salary: {
       enabled: false,
-      unit: 'auto',            // 'auto'（跟随求职类型）| 'day'（元/天）| 'month'（K/月）
+      unit: 'both',            // 'both'（默认，两种都收）| 'day' | 'month' | 'auto'
       day:   { min: 100, max: 400 },   // 实习日薪，单位：元/天
       month: { min: 0,   max: 100 }    // 全职月薪，单位：K/月
     },
@@ -85,7 +87,10 @@ const Storage = {
       //   关掉面板再点一次就重置；dailyLimit 是「今天一共投多少」，
       //   跨天才会重置 —— 这才是能真正兜住 BOSS 每日沟通额度的那道闸。
       //   公开资料：BOSS 免费账号约 40-100 沟通/天，会员 50-200；次日 0 点重置。
-      dailyLimit: 200
+      dailyLimit: 150,
+      // 筛满就自动投：自动搜索收集到「今日还可投的数量」时停止搜索，
+      // 并立刻接着自动投递，不用再手动点「查看筛选结果」。
+      autoApplyAfterSearch: true
     },
     // 统计（totalApplied 是历史累计；今日计数在 local 的 DATA_KEY 里）
     stats: {
@@ -181,7 +186,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 9,
+  SCHEMA: 10,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -250,6 +255,8 @@ const Storage = {
    * v7 → v8：投递间隔默认值 3-6 秒 → 1 秒（用户要求更快）。
    * v8 → v9：新增「排除外包公司」（默认开）；投递间隔改为单个数值
    *         （UI 只让用户填一个数，内部仍存 intervalMin/Max 以保持兼容）。
+   * v9 → v10：薪资改成日薪/月薪两套阈值**同时生效**（unit='both'）；
+   *           每日上限 200 → 150；新增「筛满自动投递」。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -366,6 +373,26 @@ const Storage = {
     // v8 → v9：新增「排除外包公司」（默认开）
     if (typeof config.excludeOutsourcing !== 'boolean') {
       config.excludeOutsourcing = this.DEFAULTS.excludeOutsourcing;
+      changed = true;
+    }
+
+    // v9 → v10：
+    //   a) 薪资改成两套阈值同时生效（unit → 'both'）
+    //   b) 每日上限 200 → 150（只在仍是历史默认 200 时改，用户自定义的不动）
+    //   c) 新增 autoApplyAfterSearch（默认开）
+    if (!config.salary || typeof config.salary !== 'object') config.salary = {};
+    if (config.salary.unit !== 'both') {
+      // 旧配置可能选过「只认日薪 / 只认月薪」。用户现在要的是两者同时生效，
+      // 且 day/month 两套阈值本身都保留着，所以直接切到 both 不丢数据。
+      config.salary.unit = 'both';
+      changed = true;
+    }
+    if (Number(config.apply.dailyLimit) === 200) {
+      config.apply.dailyLimit = this.DEFAULTS.apply.dailyLimit;   // 150
+      changed = true;
+    }
+    if (typeof config.apply.autoApplyAfterSearch !== 'boolean') {
+      config.apply.autoApplyAfterSearch = this.DEFAULTS.apply.autoApplyAfterSearch;
       changed = true;
     }
 

@@ -978,8 +978,14 @@
     };
   }
 
-  async function startAutoApply() {
+  /**
+   * 开始自动投递
+   * @param {object} [opts]
+   * @param {boolean} [opts.silent] 自动流程调用时为 true：跳过所有 confirm 弹窗
+   */
+  async function startAutoApply(opts = {}) {
     if (BossAutoPilot.isRunning) return;
+    const silent = opts.silent === true;
 
     const limit = Number(config.apply.maxPerSession) || 0;   // 0 = 不限
     const dailyLimit = Number(config.apply.dailyLimit) || 0; // 0 = 不限
@@ -987,8 +993,9 @@
     const grep = config.keywords.include.length ? config.keywords.include.join(' / ') : '(未设关键词)';
 
     // 上次跑到一半被打断（刷新/关闭页面）→ 询问是否续跑
+    //   自动流程里不问：直接从新的状态开始跑，避免无人值守时卡在弹窗上
     let resume = false;
-    if (await BossAutoPilot.hasResumable()) {
+    if (!silent && await BossAutoPilot.hasResumable()) {
       const prev = await BossAutoPilot.loadState();
       resume = confirm(
         `检测到上次的自动投递没有跑完：\n\n` +
@@ -998,23 +1005,25 @@
       );
     }
 
-    const confirmed = confirm(
-      '开始自动投递？\n\n' +
-      `求职类型：${jtLabel(config)}\n` +
-      `工作经验：${expLabel(config)}\n` +
-      `薪资范围：${salaryLabel(config)}\n` +
-      `岗位关键词：${grep}\n` +
-      `工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
-      `排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
-      `排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
-      `已沟通过滤：${contactedLabel(config)}\n` +
-      `投递上限：${limit > 0 ? limit + ' 个（本轮）' : '本轮不限'} / ${dailyLimit > 0 ? dailyLimit + ' 个（每日）' : '每日不限'}\n` +
-      `今日已投：${dailyDone}${dailyLimit > 0 ? ' / ' + dailyLimit : ''}\n` +
-      `投递间隔：${intervalLabel(config)}\n\n` +
-      '插件会自动：筛选当前页 → 读 JD 复核 → 逐个投递 → 自动翻页，直到没有更多结果或触发风控。\n\n' +
-      '⚠️ 期间请不要关闭本标签页。确认开始？'
-    );
-    if (!confirmed) return;
+    if (!silent) {
+      const confirmed = confirm(
+        '开始自动投递？\n\n' +
+        `求职类型：${jtLabel(config)}\n` +
+        `工作经验：${expLabel(config)}\n` +
+        `薪资范围：${salaryLabel(config)}\n` +
+        `岗位关键词：${grep}\n` +
+        `工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
+        `排除公司：${config.companyBlacklist.length ? config.companyBlacklist.join('、') : '无'}\n` +
+        `排除外包：${config.excludeOutsourcing === false ? '关' : '开'}\n` +
+        `已沟通过滤：${contactedLabel(config)}\n` +
+        `投递上限：${limit > 0 ? limit + ' 个（本轮）' : '本轮不限'} / ${dailyLimit > 0 ? dailyLimit + ' 个（每日）' : '每日不限'}\n` +
+        `今日已投：${dailyDone}${dailyLimit > 0 ? ' / ' + dailyLimit : ''}\n` +
+        `投递间隔：${intervalLabel(config)}\n\n` +
+        '插件会自动：筛选当前页 → 读 JD 复核 → 逐个投递 → 自动翻页，直到没有更多结果或触发风控。\n\n' +
+        '⚠️ 期间请不要关闭本标签页。确认开始？'
+      );
+      if (!confirmed) return;
+    }
 
     setupAutoPilotHooks();
 
@@ -1096,8 +1105,42 @@
         if (prog) prog.style.display = 'none';
         updateResultsBadge();
         renderResultsPanel(results);
+        // ★ 筛完就自动投：不用再手动点「查看筛选结果」
+        maybeAutoApplyAfterSearch(results);
       },
     };
+  }
+
+  /**
+   * 自动搜索结束后，按配置自动开始投递
+   *
+   * 触发条件：
+   *   · config.apply.autoApplyAfterSearch 为真（默认开）
+   *   · 确实筛到了岗位
+   *   · 今日额度还有剩余
+   * 投递时会跳过确认框（无人值守），但面板上仍显示进度并保留停止按钮。
+   */
+  async function maybeAutoApplyAfterSearch(results) {
+    const list = Array.isArray(results) ? results : [];
+    if (!list.length) return;
+    if (config.apply.autoApplyAfterSearch === false) {
+      addLog('已筛出 ' + list.length + ' 个岗位（自动投递已关闭，请手动点「查看筛选结果」）', 'info');
+      return;
+    }
+    if (BossAutoPilot.isRunning) return;   // 已经在投了
+
+    const dailyLimit = Number(config.apply.dailyLimit) || 0;
+    const dailyDone = await BossStorage.getDailyCount().catch(() => 0);
+    const remain = dailyLimit > 0 ? dailyLimit - dailyDone : 0;
+
+    if (dailyLimit > 0 && remain <= 0) {
+      addLog(`今日已投 ${dailyDone}/${dailyLimit}，不再自动投递`, 'warn');
+      return;
+    }
+
+    addLog(`筛出 ${list.length} 个岗位，自动开始投递${dailyLimit > 0 ? `（今日还可投 ${remain} 个）` : ''}…`, 'success');
+    // 自动流程不弹 confirm，直接跑
+    await startAutoApply({ silent: true });
   }
 
   /**
@@ -1159,6 +1202,15 @@
     const preview = tasks.slice(0, 12).map(t => `  · ${t.city || '不限城市'} ｜ ${t.keyword || '不限关键词'}`).join('\n');
     const more = tasks.length > 12 ? `\n  …共 ${tasks.length} 组` : '';
 
+    // ★ 本轮目标：今日剩余额度（每日上限 - 今日已投）
+    //   够数就停止搜索，不再把所有关键词组都跑一遍
+    const dailyLimit = Number(config.apply.dailyLimit) || 0;
+    const dailyDone = await BossStorage.getDailyCount().catch(() => 0);
+    const remain = dailyLimit > 0 ? Math.max(0, dailyLimit - dailyDone) : 0;
+    const targetText = remain > 0
+      ? `本轮目标：筛出 ${remain} 个（今日还可投 ${remain} 个）`
+      : '本轮不设目标数量（每日不限）';
+
     const confirmed = confirm(
       '开始自动搜索并筛选？\n\n' +
       `插件会依次搜索以下条件：\n${preview}${more}\n\n` +
@@ -1172,13 +1224,19 @@
       `  HR活跃度：${config.hrActivity.enabled ? config.hrActivity.minLevel : '关闭'}\n` +
       `  工作地点：${config.location.enabled ? config.location.cities.join('/') : '不限'}\n` +
       `  已沟通过滤：${contactedLabel(config)}\n\n` +
-      '⚠️ 过程中页面会自动跳转和翻页，请不要手动操作浏览器。\n' +
-      '⚠️ 这一步只做「搜索 + 筛选」，不会投递任何岗位。\n\n' +
+      `${targetText}\n` +
+      (config.apply.autoApplyAfterSearch !== false
+        ? '筛够目标后会自动开始投递（间隔 ' + intervalLabel(config) + '）\n\n'
+        : '筛完只汇总结果，需要你手动点「查看筛选结果」再投递\n\n') +
+      '⚠️ 过程中页面会自动跳转和翻页，请不要手动操作浏览器。\n\n' +
       '确认开始？'
     );
     if (!confirmed) return;
 
     setupAutoSearchHooks();
+
+    // 把目标数传给搜索编排器（0 = 不设目标）
+    config._targetCount = remain;
 
     setSearchBtn(true);
     const st = document.getElementById('bfp-status');
@@ -1433,15 +1491,16 @@
   function salaryLabel(cfg) {
     const s = (cfg && cfg.salary) || {};
     if (!s.enabled) return '不限';
-    const unit = (BossFilter && BossFilter.resolveSalaryUnit)
-      ? BossFilter.resolveSalaryUnit(cfg)
-      : (s.unit === 'day' ? 'day' : 'month');
-    const lim = (BossFilter && BossFilter.salaryLimits)
-      ? BossFilter.salaryLimits(cfg, unit)
-      : { min: 0, max: 0 };
-    const u = unit === 'day' ? '元/天' : 'K/月';
-    if (!lim.min && !lim.max) return `不限（${u}）`;
-    return `${lim.min || 0} ~ ${lim.max || '不限'} ${u}${unit === 'day' ? '（日薪）' : '（月薪）'}`;
+
+    const fmt = (bucket, unit) => {
+      const min = Number(bucket && bucket.min) || 0;
+      const max = Number(bucket && bucket.max) || 0;
+      if (!min && !max) return `不限${unit}`;
+      return `${min}~${max || '不限'}${unit}`;
+    };
+
+    // 两套区间同时生效，都展示出来
+    return `日薪 ${fmt(s.day, '元/天')} ／ 月薪 ${fmt(s.month, 'K/月')}`;
   }
 
   /** 已沟通过滤的中文描述 */

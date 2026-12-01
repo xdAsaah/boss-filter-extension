@@ -141,9 +141,9 @@ function bootStorage(seedSync = {}, seedLocal = {}) {
     });
 
     const cfg = await S.getConfig();
-    assert(cfg._schema === 9, 'schema 推进到 9', String(cfg._schema));
+    assert(cfg._schema === 10, 'schema 推进到 10', String(cfg._schema));
     assert(cfg.appliedJobs === undefined, '配置里不再有 appliedJobs（已迁走）');
-    assert(cfg.apply.dailyLimit === 200, '新增 dailyLimit 默认 200', String(cfg.apply.dailyLimit));
+    assert(cfg.apply.dailyLimit === 150, '新增 dailyLimit 默认 150', String(cfg.apply.dailyLimit));
 
     const list = await S.getAppliedJobs();
     assert(list.slice().sort().join(',') === 'old1,old2,old3', '旧记录已搬进 local', list.join(','));

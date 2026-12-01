@@ -28,11 +28,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $locationCities = document.getElementById('locationCities');
   const $locationDistricts = document.getElementById('locationDistricts');
   const $toggleSalary = document.getElementById('toggleSalary');
-  const $salaryUnit = document.getElementById('salaryUnit');
-  const $salaryUnitLabel = document.getElementById('salaryUnitLabel');
-  const $salaryHint = document.getElementById('salaryHint');
-  const $salaryMin = document.getElementById('salaryMin');
-  const $salaryMax = document.getElementById('salaryMax');
+  const $salaryDayMin = document.getElementById('salaryDayMin');
+  const $salaryDayMax = document.getElementById('salaryDayMax');
+  const $salaryMonthMin = document.getElementById('salaryMonthMin');
+  const $salaryMonthMax = document.getElementById('salaryMonthMax');
   const $toggleSkipContacted = document.getElementById('toggleSkipContacted');
   const $checkDetailApplied = document.getElementById('checkDetailApplied');
   const $contactedHint = document.getElementById('contactedHint');
@@ -42,6 +41,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $applyInterval = document.getElementById('applyInterval');
   const $applyMaxPerSession = document.getElementById('applyMaxPerSession');
   const $applyDailyLimit = document.getElementById('applyDailyLimit');
+  const $toggleAutoApplyAfterSearch = document.getElementById('toggleAutoApplyAfterSearch');
   const $dailyCount = document.getElementById('dailyCount');
   const $dailyLimitLabel = document.getElementById('dailyLimitLabel');
   const $dailyStat = document.getElementById('dailyStat');
@@ -55,62 +55,35 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $tabs = document.querySelectorAll('.tab');
   const $tabContents = document.querySelectorAll('.tab-content');
 
-  // --- 薪资：日薪 / 月薪两套阈值分开存，切换单位不互相覆盖 ---
-  let salaryDraft = { day: { min: 0, max: 0 }, month: { min: 0, max: 0 } };
-  let renderedUnit = 'day';   // 当前输入框里放的是哪个单位的值
-
-  /** 本次真正生效的单位：显式选了就用它，选 auto 则跟随求职类型 */
-  function effectiveUnit() {
-    const sel = $salaryUnit.value;
-    if (sel === 'day' || sel === 'month') return sel;
-    if ($toggleJobType.checked) {
-      return $jobTypeValue.value === 'fulltime' ? 'month' : 'day';
-    }
-    return 'month';
-  }
-
-  function syncSalaryUnitUI() {
-    const u = effectiveUnit();
-    $salaryUnitLabel.textContent = u === 'day' ? '元/天' : 'K/月';
-    $salaryHint.textContent = u === 'day'
-      ? '实习日薪：填 100 与 400 = 只留 100~400 元/天的岗位；填 0 表示该端不限'
-      : '全职月薪：填 10 与 30 = 只留 10~30K/月的岗位；填 0 表示该端不限';
-  }
-
-  /** 把输入框里的数字收进当前单位的草稿 */
-  function flushSalaryDraft() {
-    salaryDraft[renderedUnit] = {
-      min: parseInt($salaryMin.value) || 0,
-      max: parseInt($salaryMax.value) || 0,
-    };
-  }
-
-  /** 切换到另一个单位：先存旧的，再填新的 */
-  function applySalaryUnit(next, flush = true) {
-    if (flush) flushSalaryDraft();
-    renderedUnit = next;
-    const v = salaryDraft[next] || { min: 0, max: 0 };
-    $salaryMin.value = v.min || '';
-    $salaryMax.value = v.max || '';
-    syncSalaryUnitUI();
-  }
+  // --- 薪资：日薪 / 月薪两套区间**同时显示、同时生效** ---
+  //   旧版只有一个「计价单位」下拉 + 一组输入框，切换单位换来换去，等于二选一。
+  //   现在两套输入框常驻，日薪岗按 day 区间判、月薪岗按 month 区间判。
 
   function renderSalaryForm() {
     const s = config.salary || {};
-    salaryDraft = {
-      day: { min: (s.day && s.day.min) || 0, max: (s.day && s.day.max) || 0 },
-      month: { min: (s.month && s.month.min) || 0, max: (s.month && s.month.max) || 0 },
-    };
+    let day = { min: (s.day && s.day.min) || 0, max: (s.day && s.day.max) || 0 };
+    let month = { min: (s.month && s.month.min) || 0, max: (s.month && s.month.max) || 0 };
+
     // 兼容 v2 旧结构 { min, max }（语义是 K/月）
     if (!s.day && !s.month && (s.min !== undefined || s.max !== undefined)) {
-      salaryDraft.month = { min: Number(s.min) || 0, max: Number(s.max) || 0 };
+      month = { min: Number(s.min) || 0, max: Number(s.max) || 0 };
     }
     // 没配过日薪时给一个实习常见区间（几百块一天）
-    if (!salaryDraft.day.min && !salaryDraft.day.max) {
-      salaryDraft.day = { min: 100, max: 400 };
-    }
-    $salaryUnit.value = s.unit || 'auto';
-    applySalaryUnit(effectiveUnit(), false);
+    if (!day.min && !day.max) day = { min: 100, max: 400 };
+
+    $salaryDayMin.value = day.min || '';
+    $salaryDayMax.value = day.max || '';
+    $salaryMonthMin.value = month.min || '';
+    $salaryMonthMax.value = month.max || '';
+  }
+
+  /** 读取两套区间（0 表示该端不限） */
+  function readSalaryRanges() {
+    const num = (el) => Math.max(0, parseInt(el.value, 10) || 0);
+    return {
+      day: { min: num($salaryDayMin), max: num($salaryDayMax) },
+      month: { min: num($salaryMonthMin), max: num($salaryMonthMax) },
+    };
   }
 
   // --- 工作经验多选 ---
@@ -257,6 +230,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     $applyInterval.value = Number(config.apply.intervalMin) || Number(config.apply.intervalMax) || 1;
     $applyMaxPerSession.value = config.apply.maxPerSession > 0 ? config.apply.maxPerSession : '';
     $applyDailyLimit.value = config.apply.dailyLimit > 0 ? config.apply.dailyLimit : '';
+    $toggleAutoApplyAfterSearch.checked = config.apply.autoApplyAfterSearch !== false;
 
     // Today's count lives in chrome.storage.local (data layer), not in the synced config
     renderDailyStat();
@@ -269,7 +243,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   // --- 收集表单 ---
   function collectForm() {
     const keywordMode = document.querySelector('input[name="keywordMode"]:checked').value;
-    flushSalaryDraft();
+    const salaryRanges = readSalaryRanges();
+    const dayRange = salaryRanges.day;
+    const monthRange = salaryRanges.month;
     // 投递间隔：用户自己填的秒数。空 / 0 / 非法 → 回到默认 1 秒
     const interval = Math.max(1, parseInt($applyInterval.value, 10) || 1);
     return {
@@ -301,9 +277,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       salary: {
         enabled: $toggleSalary.checked,
-        unit: $salaryUnit.value,
-        day: { min: salaryDraft.day.min || 0, max: salaryDraft.day.max || 0 },
-        month: { min: salaryDraft.month.min || 0, max: salaryDraft.month.max || 0 }
+        unit: 'both',   // 两套区间同时生效
+        day: dayRange.min || dayRange.max ? dayRange : { min: 0, max: 0 },
+        month: monthRange.min || monthRange.max ? monthRange : { min: 0, max: 0 }
       },
       skipContacted: $toggleSkipContacted.checked,
       checkDetailApplied: $checkDetailApplied.checked,
@@ -313,7 +289,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         intervalMin: interval,
         intervalMax: interval,
         maxPerSession: parseInt($applyMaxPerSession.value) || 0,   // 0 = 不限
-        dailyLimit: parseInt($applyDailyLimit.value) || 0          // 0 = 不限；跨天自动归零
+        dailyLimit: parseInt($applyDailyLimit.value) || 0,         // 0 = 不限；跨天自动归零
+        autoApplyAfterSearch: $toggleAutoApplyAfterSearch.checked  // 筛满自动投递
       }
     };
   }
@@ -618,8 +595,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     $contactedHint.style.display = on ? 'block' : 'none';
   }
 
-  $salaryUnit.addEventListener('change', () => applySalaryUnit(effectiveUnit()));
-
   // --- 工作经验：三个快捷按钮 + 开关 ---
   if ($expDefault) $expDefault.addEventListener('click', () => setExperienceSelection(defaultExperienceCodes()));
   if ($expAll) $expAll.addEventListener('click', () => {
@@ -627,16 +602,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
   if ($expNone) $expNone.addEventListener('click', () => setExperienceSelection([]));
   if ($toggleExperience) $toggleExperience.addEventListener('change', syncExperienceHint);
-
-  // 单位选「自动」时，求职类型一变，实际生效的单位就跟着变
-  $toggleJobType.addEventListener('change', () => {
-    if ($salaryUnit.value === 'auto') applySalaryUnit(effectiveUnit());
-  });
-  $jobTypeValue.addEventListener('change', () => {
-    if ($salaryUnit.value === 'auto') applySalaryUnit(effectiveUnit());
-  });
-  $salaryMin.addEventListener('input', flushSalaryDraft);
-  $salaryMax.addEventListener('input', flushSalaryDraft);
 
   // 这两个开关影响「结果里会不会冒出聊过的岗位」，改完立即生效，不用记得点保存
   async function saveContactedNow() {
