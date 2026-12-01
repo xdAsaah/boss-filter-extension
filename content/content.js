@@ -1341,6 +1341,7 @@
       <div class="bfp-res-toolbar">
         <button class="bfp-res-btn" id="bfp-res-all">全选</button>
         <button class="bfp-res-btn" id="bfp-res-none">取消全选</button>
+        <button class="bfp-res-btn bfp-res-clear" id="bfp-res-clear">🗑 清除全部</button>
         <span class="bfp-res-tip">勾选后点右下角投递</span>
       </div>
       <div class="bfp-res-list" id="bfp-res-list">${rows || '<div class="bfp-res-empty">没有筛到岗位，换个关键词或放宽条件试试</div>'}</div>
@@ -1370,6 +1371,52 @@
       });
     });
     document.getElementById('bfp-res-apply').addEventListener('click', () => applyResultsFromPanel(results));
+    document.getElementById('bfp-res-clear').addEventListener('click', clearAllResults);
+  }
+
+  /**
+   * 清除所有筛选结果
+   *
+   * 用户反馈：结果累积下来后没办法重新筛选。虽然「重新点自动搜索」也会清空，
+   * 但有时候只是想先把旧结果扔掉，或者在任务被中断后收拾现场。
+   *
+   * ★ 如果自动搜索还在跑，先把它停掉再清 —— 否则刚清空，
+   *   正在跑的那一轮 advance() 又会把结果写回来。
+   */
+  async function clearAllResults() {
+    const ok = confirm(
+      '清除所有筛选结果？\n\n' +
+      '清空后需要重新点「🔎 自动搜索并筛选」。\n' +
+      '已投递记录、今日计数不受影响。'
+    );
+    if (!ok) return;
+    if (resultsApplying) {
+      addLog('投递进行中，先停止投递再清除结果', 'warn');
+      return;
+    }
+
+    // 自动搜索还在跑 → 先停，避免清完又被写回来
+    if (window.BossAutoSearch) {
+      const active = BossAutoSearch.isRunning ||
+        await BossAutoSearch.hasActiveTask().catch(() => false);
+      if (active) {
+        await BossAutoSearch.requestStop();
+        setSearchBtn(false);
+        const p = document.getElementById('bfp-progress');
+        if (p) p.style.display = 'none';
+      }
+      await BossAutoSearch.clearResults();
+    }
+
+    resultsSelected.clear();
+    if (resultsPanelEl) {
+      resultsPanelEl.style.display = 'none';
+      resultsPanelEl.innerHTML = '';
+    }
+    await updateResultsBadge();
+    const st = document.getElementById('bfp-status');
+    if (st) st.textContent = '就绪';
+    addLog('🗑 已清除所有筛选结果，可以重新筛选了', 'warn');
   }
 
   function updateResultsSelCount() {
