@@ -122,13 +122,15 @@ for (const d of SRCS) {
   }
 
   // ============================================================
-  console.log('\n【D】确认修复点在 content.js');
+  console.log('\n【D】确认修复点：定义处就转成数组');
   {
-    const src = fs.readFileSync(path.join(ROOT, 'content', 'content.js'), 'utf8');
-    assert(/Array\.from\(allLis\)\.filter/.test(src),
-      'content.js 里已改为 Array.from(allLis).filter(...)');
-    assert(!/(?<!Array\.from\()\ballLis\.filter\(/.test(src.replace(/Array\.from\(allLis\)\.filter/g, '')),
-      '不存在裸的 allLis.filter(...)');
+    for (const file of ['content/content.js', 'content/debug.js']) {
+      const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      const decl = src.match(/const allLis = ([^;]+);/);
+      assert(!!decl && /Array\.from/.test(decl[1]),
+        file + ' 里 allLis 定义处就用了 Array.from',
+        decl ? decl[1].slice(0, 60) : '(找不到声明)');
+    }
   }
 
   console.log('\n' + '-'.repeat(56));

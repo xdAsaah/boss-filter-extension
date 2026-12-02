@@ -86,7 +86,8 @@
     panel.innerHTML += html;
 
     // ====== 3. 启发式 li 扫描 ======
-    const allLis = document.querySelectorAll('li');
+    // 转成真数组，避免后续误用数组方法（NodeList 没有 filter/map/slice）
+    const allLis = Array.from(document.querySelectorAll('li'));
     const liScores = [];
     allLis.forEach(li => {
       const score = BossFilter._scoreJobCard(li);

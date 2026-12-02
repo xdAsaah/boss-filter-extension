@@ -219,7 +219,11 @@
     }
 
     // 2. 收集所有 li 元素类名
-    const allLis = document.querySelectorAll('li');
+    // ★ 定义处就转成真数组：querySelectorAll 返回的 NodeList 没有 filter/map/slice，
+    //   以前在下面某处直接 allLis.filter(...) 就会抛
+    //   「Uncaught TypeError: allLis.filter is not a function」。
+    //   在这里统一转换，后续任何用法都安全。
+    const allLis = Array.from(document.querySelectorAll('li'));
     const classSet = new Set();
     allLis.forEach(li => {
       const cls = (li.className || '').toString();
@@ -266,9 +270,8 @@
     // 5. 尝试解析 top 3 卡片
     report.parsedCards = [];
     if (liHeuristic.length > 0) {
-      // ★ allLis 是 querySelectorAll 返回的 NodeList —— 没有 filter 方法，
-      //   必须先转成数组（曾导致 Uncaught TypeError: allLis.filter is not a function）
-      const top3 = Array.from(allLis).filter(li => BossFilter._scoreJobCard(li) >= 60).slice(0, 3);
+      // allLis 已是真数组（见上方定义处的 Array.from），这里直接 filter
+      const top3 = allLis.filter(li => BossFilter._scoreJobCard(li) >= 60).slice(0, 3);
       top3.forEach(li => {
         const parsed = BossFilter.parseJobCard(li);
         report.parsedCards.push({
@@ -369,7 +372,7 @@
     // 初始扫描
     setTimeout(scanAndFilter, 1000);
 
-    bossLog('插件已就绪，当前状态:' + (config.enabled ? '启用' : '暂停'));
+    bossLog('插件已就绪 ' + version + '，当前状态:' + (config.enabled ? '启用' : '暂停'));
     bossLog('当前页面: ' + location.hostname + location.pathname);
 
     // 结果计数
