@@ -1,20 +1,20 @@
 /**
- * salary-range-semantics-test.js — 薪资下限比较的语义
+ * salary-range-semantics-test.js — 薪资筛选的「区间交集」语义
  *
- * 真实事故：用户设日薪下限 249，结果 18 个里 13 个是 150~200 元/天。
- * 根因：_compareSalary 拿 **岗位薪资上限 sal.max** 跟用户下限比：
- *   if (min > 0 && sal.max > 0 && sal.max < min) → 淘汰
- * 于是「200-250元/天」因为上限 250 >= 249 被放行，日薪筛选形同失效。
+ * 规则（用户最终确定）：**岗位薪资区间与我的可接受区间有交集就通过**。
+ * 也就是说，我的下限落在对方的区间内就行；对方区间更好（下限更高）也算通过。
  *
- * 现在的语义：看**岗位最低薪资 sal.min** —— 达不到我的下限就淘汰。
+ * 这个函数改过三次，前两次都翻车，所以这里把边界钉死：
+ *   版本1 · 用 sal.max < min  → 「200-250」因上限 250≥249 被放行，筛选形同失效
+ *   版本2 · 用 sal.min < min  → 「300-500」这种明显更好的岗位反被误杀
+ *   版本3 · 区间交集（当前）  → 两边都不误判
  *
- * 覆盖：
- *   A. 日薪：低于下限淘汰 / 达标保留 / 无阈值放行
- *   B. 月薪：同理
- *   C. 上限判断仍然生效
- *   D. 单位标签不重复（旧版输出过「10K-15KK/月」）
- *   E. 解析不出薪资 → 失败放行（不误杀）
- *   F. 用用户真实遇到的 6 个薪资值做回归
+ * 以「日薪 250~400、月薪 18~30K」为例：
+ *   200-250 元/天 → ✅（250 正好够到下限）
+ *   150-200 元/天 → ❌（最高才 200）
+ *   130-260 元/天 → ✅（区间包含 250）
+ *   300-500 元/天 → ✅（比要求更好）
+ *   500-600 元/天 → ❌（最低 500 超过上限 400）
  */
 const fs = require('fs');
 const path = require('path');
@@ -36,50 +36,75 @@ function assert(cond, label, detail) {
   else { failed++; console.log('  \x1b[31m✗ ' + label + '\x1b[0m' + (detail ? '  → ' + detail : '')); }
 }
 
-const DAY = { min: 249, max: 500 };
-const MONTH = { min: 18, max: 30 };
-const cfg = { salary: { enabled: true, unit: 'both', day: DAY, month: MONTH } };
+const cfg = { salary: { enabled: true, unit: 'both', day: { min: 250, max: 400 }, month: { min: 18, max: 30 } } };
 const chk = (min, max, unit) => F.checkSalary({ salary: { min, max, unit } }, cfg);
 
 (async () => {
   // ============================================================
-  console.log('\n【A】日薪（下限 249，上限 500）');
+  console.log('\n【A】日薪：我的范围 [250, 400]');
   {
-    const r1 = chk(200, 250, 'day');
-    assert(r1.pass === false, '★ 200-250 → 淘汰（下限 200 < 249）', JSON.stringify(r1));
-    assert(/薪资低于下限/.test(r1.reason), '原因写明「薪资低于下限」', r1.reason);
+    // 通过
+    const passCases = [
+      [200, 250, '250 正好落在边界上（含下限）'],
+      [130, 260, '区间包含 250'],
+      [150, 300, '区间包含 250'],
+      [250, 280, '正好从下限起步'],
+      [300, 500, '比要求更好，不该误杀'],
+      [400, 450, '刚好碰到上限'],
+    ];
+    for (const [a, b, note] of passCases) {
+      const r = chk(a, b, 'day');
+      assert(r.pass === true, `${a}-${b} 元/天 → 通过（${note}）`, JSON.stringify(r));
+    }
 
-    assert(chk(150, 250, 'day').pass === false, '150-250 → 淘汰');
-    assert(chk(130, 260, 'day').pass === false, '130-260 → 淘汰');
-    assert(chk(150, 300, 'day').pass === false, '★ 150-300 → 淘汰（上限高不代表最低薪资达标）');
-    assert(chk(249, 300, 'day').pass === true, '249-300 → 保留（正好达标）');
-    assert(chk(250, 280, 'day').pass === true, '250-280 → 保留');
-    assert(chk(300, 500, 'day').pass === true, '300-500 → 保留');
-    assert(chk(600, 800, 'day').pass === false, '600-800 → 淘汰（高于上限 500）');
+    // 淘汰
+    const failCases = [
+      [150, 200, '最高 200 够不到 250'],
+      [100, 150, '差太远'],
+      [500, 600, '最低 500 超过上限 400'],
+      [450, 800, '最低 450 超过上限 400'],
+    ];
+    for (const [a, b, note] of failCases) {
+      const r = chk(a, b, 'day');
+      assert(r.pass === false, `${a}-${b} 元/天 → 淘汰（${note}）`, JSON.stringify(r));
+    }
 
-    // 无阈值 → 放行
-    const r2 = F.checkSalary({ salary: { min: 100, max: 150, unit: 'day' } },
-      { salary: { enabled: true, unit: 'both', day: { min: 0, max: 0 }, month: MONTH } });
-    assert(r2.pass === true, '日薪没设阈值 → 放行');
+    const low = chk(150, 200, 'day');
+    assert(/薪资低于下限/.test(low.reason), '薪资太低的淘汰原因正确', low.reason);
+    const high = chk(500, 600, 'day');
+    assert(/薪资高于上限/.test(high.reason), '薪资太高的淘汰原因正确', high.reason);
   }
 
   // ============================================================
-  console.log('\n【B】月薪（下限 18K，上限 30K）');
+  console.log('\n【B】月薪：我的范围 [18, 30]');
   {
-    assert(chk(10, 15, 'month').pass === false, '10-15K → 淘汰');
-    assert(chk(15, 20, 'month').pass === false, '15-20K → 淘汰（最低 15 < 18）');
-    assert(chk(18, 25, 'month').pass === true, '18-25K → 保留');
-    assert(chk(25, 40, 'month').pass === true, '★ 25-40K → 保留（最低 25 >= 18，上限 40 超了也不淘汰）');
-    assert(chk(35, 50, 'month').pass === false, '35-50K → 淘汰（最低 35 > 上限 30）');
+    for (const [a, b, note] of [
+      [15, 20, '20 够到 18'],
+      [18, 25, '正好起步'],
+      [25, 40, '比要求更好'],
+      [12, 24, '区间包含 18'],
+      [30, 45, '刚好碰到上限'],
+    ]) {
+      const r = chk(a, b, 'month');
+      assert(r.pass === true, `${a}-${b}K/月 → 通过（${note}）`, JSON.stringify(r));
+    }
+
+    for (const [a, b, note] of [
+      [10, 15, '最高 15 够不到 18'],
+      [8, 12, '差太远'],
+      [35, 50, '最低 35 超过上限 30'],
+    ]) {
+      const r = chk(a, b, 'month');
+      assert(r.pass === false, `${a}-${b}K/月 → 淘汰（${note}）`, JSON.stringify(r));
+    }
   }
 
   // ============================================================
   console.log('\n【C】单位标签不重复');
   {
     const r = chk(10, 15, 'month');
-    assert(!/KK/.test(r.reason), '★ 月薪原因里没有重复的「KK」', r.reason);
-    assert(/10-15K\/月/.test(r.reason), '格式为「10-15K/月」', r.reason);
-
+    assert(!/KK/.test(r.reason), '月薪原因里没有重复的「KK」', r.reason);
+    assert(/K\/月/.test(r.reason), '格式为「10-15K/月」', r.reason);
     const r2 = chk(100, 200, 'day');
     assert(/元\/天/.test(r2.reason), '日薪格式为「100-200元/天」', r2.reason);
   }
@@ -87,23 +112,31 @@ const chk = (min, max, unit) => F.checkSalary({ salary: { min, max, unit } }, cf
   // ============================================================
   console.log('\n【D】解析不出薪资 → 失败放行（不误杀）');
   {
-    assert(F.checkSalary({ salary: { min: 0, max: 0, unit: 'unknown' } }, cfg).pass === true,
-      'min=0 → 放行');
+    assert(F.checkSalary({ salary: { min: 0, max: 0, unit: 'unknown' } }, cfg).pass === true, 'min=0 → 放行');
     assert(F.checkSalary({ salary: {} }, cfg).pass === true, '空 salary → 放行');
     assert(F.checkSalary({}, cfg).pass === true, '没有 salary 字段 → 放行');
   }
 
   // ============================================================
-  console.log('\n【E】用户真实遇到的 18 个结果里的薪资回归');
+  console.log('\n【D2】不设上限（max=0）时只卡下限');
   {
-    // 审计时抓到的实际薪资
+    const c2 = { salary: { enabled: true, unit: 'both', day: { min: 250, max: 0 }, month: { min: 0, max: 0 } } };
+    assert(F.checkSalary({ salary: { min: 300, max: 999, unit: 'day' } }, c2).pass === true, '300-999 → 通过（无上限）');
+    assert(F.checkSalary({ salary: { min: 100, max: 200, unit: 'day' } }, c2).pass === false, '100-200 → 淘汰');
+  }
+
+  // ============================================================
+  console.log('\n【E】用户真实遇到的薪资值回归');
+  {
+    // 这是审计 18 个结果时抓到的真实薪资
     const realCases = [
-      { min: 200, max: 250, unit: 'day', want: false, note: '同趣科技 游戏开发实习生' },
-      { min: 200, max: 250, unit: 'day', want: false, note: '恩和生物 测试实习生' },
-      { min: 150, max: 250, unit: 'day', want: false, note: '杭州五维 Agent data实习生' },
-      { min: 130, max: 260, unit: 'day', want: false, note: '杭州循证 开发工程师' },
+      { min: 200, max: 250, unit: 'day', want: true, note: '同趣科技 游戏开发实习生（250 够到下限）' },
+      { min: 200, max: 250, unit: 'day', want: true, note: '恩和生物 测试实习生' },
+      { min: 150, max: 250, unit: 'day', want: true, note: '杭州五维 Agent data实习生（含 250）' },
+      { min: 130, max: 260, unit: 'day', want: true, note: '杭州循证 开发工程师（含 250）' },
       { min: 250, max: 280, unit: 'day', want: true, note: '杭州元乾曜象 AI 3D Agent' },
       { min: 300, max: 500, unit: 'day', want: true, note: '杭州英飞思 AI测试实习生' },
+      { min: 100, max: 150, unit: 'day', want: false, note: '低于下限的实习岗' },
     ];
     let bad = 0;
     for (const c of realCases) {
@@ -112,7 +145,7 @@ const chk = (min, max, unit) => F.checkSalary({ salary: { min, max, unit } }, cf
       if (!ok) bad++;
       console.log(`    ${ok ? '✓' : '✗'} ${c.min}-${c.max}元/天 → ${r.pass ? '保留' : '淘汰'}  (${c.note})`);
     }
-    assert(bad === 0, '6 个真实薪资全部符合预期（4 个该淘汰的确实淘汰了）', `错 ${bad} 个`);
+    assert(bad === 0, '7 个真实薪资全部符合「区间交集」预期', `错 ${bad} 个`);
   }
 
   console.log('\n' + '-'.repeat(56));

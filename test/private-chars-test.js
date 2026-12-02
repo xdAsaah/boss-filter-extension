@@ -115,12 +115,15 @@ const BASE = {
     const F = boot();
     const cfg = { salary: { enabled: true, unit: 'both', day: { min: 250, max: 0 }, month: { min: 15, max: 40 } } };
 
-    // 200-250：岗位最低只有 200，达不到 250 下限 → 淘汰
-    // （旧实现用 sal.max 比较，导致 200-250 因为上限 250 而被放行，日薪筛选形同失效）
+    // 200-250：上限 250 正好够到 250 下限 → 通过（区间交集语义）
     const c1 = { salary: F.parseSalary(PRIV('200') + '-' + PRIV('250') + '元/天') };
-    assert(F.checkSalary(c1, cfg).pass === false, '200-250 元/天 → 下限 200 < 250，淘汰');
-    assert(/薪资低于下限/.test(F.checkSalary(c1, cfg).reason), '淘汰原因写明薪资低于下限',
-      F.checkSalary(c1, cfg).reason);
+    assert(F.checkSalary(c1, cfg).pass === true, '200-250 元/天 → 区间够到 250，通过');
+
+    // 150-200：最高 200 够不到 250 → 淘汰
+    const c1b = { salary: F.parseSalary(PRIV('150') + '-' + PRIV('200') + '元/天') };
+    assert(F.checkSalary(c1b, cfg).pass === false, '150-200 元/天 → 够不到 250，淘汰');
+    assert(/薪资低于下限/.test(F.checkSalary(c1b, cfg).reason), '淘汰原因写明薪资低于下限',
+      F.checkSalary(c1b, cfg).reason);
 
     // 150-200：完全低于 250 → 淘汰
     const c2 = { salary: F.parseSalary(PRIV('150') + '-' + PRIV('200') + '元/天') };

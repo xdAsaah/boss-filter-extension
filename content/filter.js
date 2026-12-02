@@ -909,23 +909,50 @@ const BossFilter = {
     return this._compareSalary(sal, unit, lim);
   },
 
-  /** 按阈值比对薪资区间；阈值全为 0 时放行 */
+  /**
+   * 按阈值比对薪资区间；阈值全为 0 时放行
+   *
+   * 语义 = **区间有交集**（用户定的规则）：
+   *   我的可接受区间 [lim.min, lim.max]  与  岗位给的区间 [sal.min, sal.max]
+   *   只要**有重叠**就通过。
+   *
+   * 具体表现（以日薪下限 250、上限 400 为例）：
+   *   200-250   → 通过（250 正好落在边界上，上限够到我的下限）
+   *   150-200   → 淘汰（最高 200 < 我的下限 250）
+   *   130-260   → 通过（区间包含 250）
+   *   300-500   → 通过（比我要求的更好，不误杀）
+   *   500-600   → 淘汰（最低 500 > 我的上限 400）
+   *
+   * 历史教训（这里改过两次，都翻过车）：
+   *   · 用 sal.max < min 判断 → 200-250 因上限 250≥249 被放行，日薪筛选形同失效
+   *   · 用 sal.min < min 判断 → 300-500 这种明显更好的岗位反而被误杀
+   */
   _compareSalary(sal, unit, lim) {
     const { min, max } = lim || { min: 0, max: 0 };
     if (min <= 0 && max <= 0) return { pass: true };   // 该单位没设阈值 → 放行
 
     const uLabel = this.salaryUnitLabel(unit);
-    const fmt = (v) => String(v);                       // uLabel 里已经带单位，别再重复拼
+    const fmt = (v) => String(v);
 
-    // ★ 下限用 sal.min（岗位给的最低薪资）判断。
-    //   曾经错误地用 sal.max 比：设 249 下限时，「200-250元/天」因为上限 250 ≥ 249 就被放行，
-    //   导致日薪筛选形同失效（18 个结果里 13 个都低于下限）。
-    //   语义：岗位**最低**薪资达不到我的要求 → 淘汰。
-    if (min > 0 && sal.min > 0 && sal.min < min) {
-      return { pass: false, reason: `薪资低于下限：${fmt(sal.min)}-${fmt(sal.max)}${uLabel} < ${fmt(min)}${uLabel}` };
+    const salMin = Number(sal.min) > 0 ? Number(sal.min) : 0;
+    const salMax = Number(sal.max) > 0 ? Number(sal.max) : salMin;
+
+    const myMin = min > 0 ? min : 0;
+    const myMax = max > 0 ? max : Infinity;
+
+    // 岗位最高薪资都够不到我的下限 → 太低
+    if (myMin > 0 && salMax < myMin) {
+      return {
+        pass: false,
+        reason: `薪资低于下限：${fmt(salMin)}-${fmt(salMax)}${uLabel} 达不到 ${fmt(myMin)}${uLabel}`,
+      };
     }
-    if (max > 0 && sal.min > 0 && sal.min > max) {
-      return { pass: false, reason: `薪资高于上限：${fmt(sal.min)}${uLabel} > ${fmt(max)}${uLabel}` };
+    // 岗位最低薪资已经超过我的上限 → 太高
+    if (max > 0 && salMin > myMax) {
+      return {
+        pass: false,
+        reason: `薪资高于上限：${fmt(salMin)}${uLabel} > ${fmt(myMax)}${uLabel}`,
+      };
     }
     return { pass: true };
   },
