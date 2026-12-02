@@ -361,7 +361,7 @@ const BossAutoSearch = {
         await this.saveTask(task);
         const next = task.tasks[nextIdx];
         this.log(`前往下一组：${next.city || '不限'} · ${next.keyword || '不限'}`, 'info');
-        await BossAutoPilot.sleep(1200);
+        await BossAutoPilot.sleep(this._pace('page', 1200));
         this._navigate(this.urlFor(next));
         return true;
       }
@@ -545,6 +545,17 @@ const BossAutoSearch = {
     return collected;
   },
 
+  /** 取一次操作间隔（毫秒）：走全局节奏，custom 模式回落到默认值 */
+  _pace(kind, fallback) {
+    try {
+      if (typeof BossPacer !== 'undefined' && BossPacer) {
+        const v = BossPacer.ms(kind, null);
+        if (v !== null) return v;
+      }
+    } catch (e) { }
+    return fallback;
+  },
+
   /** 一组跑完 → 存结果 → 进入下一组 或 收尾 */
   async advance(task, config, collected) {
     const old = await this.loadResults();
@@ -604,7 +615,7 @@ const BossAutoSearch = {
       await this.saveTask(task);
       const next = task.tasks[nextIdx];
       this.log(`前往下一组：${next.city || '不限'} · ${next.keyword || '不限'}`, 'info');
-      await BossAutoPilot.sleep(1500);
+      await BossAutoPilot.sleep(this._pace('page', 1500));
       this._navigate(this.urlFor(next));
       return true;   // 接管了页面（即将跳走）
     }

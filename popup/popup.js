@@ -49,6 +49,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Apply tab
   const $applyGreeting = document.getElementById('applyGreeting');
   const $applyInterval = document.getElementById('applyInterval');
+  const $pacingPreset = document.getElementById('pacingPreset');
+  const $toggleAutoSlowdown = document.getElementById('toggleAutoSlowdown');
   const $applyMaxPerSession = document.getElementById('applyMaxPerSession');
   const $collectMaxPages = document.getElementById('collectMaxPages');
   const $applyDailyLimit = document.getElementById('applyDailyLimit');
@@ -281,6 +283,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     $applyGreeting.value = config.apply.greeting;
     // 间隔现在只暴露一个输入框：min===max 时直接显示该值；
     // 老配置若是 min≠max 的范围，显示最小值（并在保存时收敛成固定值）
+    if ($pacingPreset) $pacingPreset.value = (config.pacing && config.pacing.preset) || 'normal';
+    if ($toggleAutoSlowdown) $toggleAutoSlowdown.checked = !(config.pacing && config.pacing.autoSlowdown === false);
     $applyInterval.value = Number(config.apply.intervalMin) || Number(config.apply.intervalMax) || 1;
     $applyMaxPerSession.value = config.apply.maxPerSession > 0 ? config.apply.maxPerSession : '';
     $applyDailyLimit.value = config.apply.dailyLimit > 0 ? config.apply.dailyLimit : '';
@@ -362,6 +366,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       },
       skipContacted: $toggleSkipContacted.checked,
       checkDetailApplied: $checkDetailApplied.checked,
+      pacing: {
+        preset: ($pacingPreset && $pacingPreset.value) || 'normal',
+        autoSlowdown: $toggleAutoSlowdown ? $toggleAutoSlowdown.checked : true
+      },
       apply: {
         greeting: $applyGreeting.value.trim(),
         // UI 只暴露一个「间隔秒数」，保存时 min/max 都设成同一个值（固定间隔）

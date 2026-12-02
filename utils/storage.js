@@ -111,6 +111,16 @@ const Storage = {
       // 20 页对 BOSS 的无限滚动来说太少了，经常在扫到目标数量前就被截断。
       maxPagesPerTask: 50
     },
+    // 操作节奏（防风控）
+    // preset 决定整体速度；'custom' 时才回落到 apply.intervalMin/Max
+    //   slow   : 翻页 4~8s、深扫 2.5~4s、投递 8~15s
+    //   normal : 翻页 2.5~5s、深扫 1.5~2.8s、投递 4~9s   （默认）
+    //   fast   : 翻页 1.5~2.5s、深扫 0.8~1.7s、投递 1~3s
+    pacing: {
+      preset: 'normal',
+      // 检测到风控信号（_security_check / 验证码 / 访问频繁）后自动加倍等待
+      autoSlowdown: true
+    },
     // 投递设置
     apply: {
       greeting: '您好，我对该岗位很感兴趣，期待进一步沟通。',
@@ -225,7 +235,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 15,
+  SCHEMA: 16,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -245,6 +255,13 @@ const Storage = {
     if (!config.keywords || typeof config.keywords !== 'object') config.keywords = { ...this.DEFAULTS.keywords };
     if (typeof config.keywords.titleOnly !== 'boolean') config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
     if (typeof config.keywords.fromSearch !== 'boolean') config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
+    if (!config.pacing || typeof config.pacing !== 'object') config.pacing = { ...this.DEFAULTS.pacing };
+    if (!['slow', 'normal', 'fast', 'custom'].includes(config.pacing.preset)) {
+      config.pacing.preset = this.DEFAULTS.pacing.preset;
+    }
+    if (typeof config.pacing.autoSlowdown !== 'boolean') {
+      config.pacing.autoSlowdown = this.DEFAULTS.pacing.autoSlowdown;
+    }
     if (!config.collect || typeof config.collect !== 'object') config.collect = { ...this.DEFAULTS.collect };
     if (!(Number(config.collect.maxPagesPerTask) >= 0)) {
       config.collect.maxPagesPerTask = this.DEFAULTS.collect.maxPagesPerTask;
@@ -349,6 +366,8 @@ const Storage = {
    *           岗位关键词「只匹配标题」（keywords.titleOnly）。
    * v13 → v14：新增 keywords.fromSearch（默认开）——
    *           直接用「搜索关键词」（去岗位后缀后）匹配岗位名称，不用再单独维护岗位关键词。
+   * v15 → v16：新增 pacing（操作节奏预设 + 风控自动降速）——
+   *           投递默认 1 秒/个太激进，实测已出现 _security_check 风控标记。
    * v14 → v15：新增 collect.maxPagesPerTask（默认 50，0 = 不限）——
    *           原来硬编码 20 页，无限滚动列表经常在达标前就被截断。
    */
@@ -514,6 +533,12 @@ const Storage = {
     // v13 → v14：用搜索词匹配岗位名称
     if (typeof config.keywords.fromSearch !== 'boolean') {
       config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
+      changed = true;
+    }
+
+    // v15 → v16：操作节奏
+    if (!config.pacing || typeof config.pacing !== 'object') {
+      config.pacing = { preset: this.DEFAULTS.pacing.preset, autoSlowdown: this.DEFAULTS.pacing.autoSlowdown };
       changed = true;
     }
 
@@ -837,3 +862,81 @@ function deepMerge(target, source) {
 if (typeof window !== 'undefined') {
   window.BossStorage = Storage;
 }
+
+/**
+ * BossPacer — 全局操作节奏控制（防风控）
+ *
+ * 背景：BOSS 有行为风控。实测投递 1 秒/个时会跳到 `...?_security_check=xxx`，
+ *      也就是安全校验页；再快就可能直接封号。
+ *
+ * 设计：
+ *   1. 按 pacing.preset 给出随机区间（不是固定间隔 —— 机械的等距节拍更可疑）
+ *   2. 检测到风控信号后自动加倍/四倍等待（autoSlowdown，默认开）
+ *   3. 所有模块统一走这里，避免各处硬编码 sleep 数字跟不上
+ *
+ * 用法：
+ *   BossPacer.setConfig(config);              // content.js 读到配置后调用一次
+ *   await sleep(BossPacer.ms('apply'));       // 投递
+ *   await sleep(BossPacer.ms('scan'));        // 读 JD
+ *   await sleep(BossPacer.ms('page'));        // 翻页
+ */
+const BossPacer = {
+  config: null,
+
+  PRESETS: {
+    slow: { page: [4000, 8000], scan: [2500, 4000], apply: [8000, 15000] },
+    normal: { page: [2500, 5000], scan: [1500, 2800], apply: [4000, 9000] },
+    fast: { page: [1500, 2500], scan: [800, 1700], apply: [1000, 3000] },
+  },
+
+  // 风控等级：0 正常 → 1 已告警 → 2 严重
+  _risk: 0,
+
+  setConfig(cfg) {
+    this.config = cfg || null;
+  },
+
+  /** 命中风控信号 → 后续所有操作放慢 */
+  markRisk(level) {
+    const next = typeof level === 'number' ? level : this._risk + 1;
+    this._risk = Math.max(0, Math.min(2, next));
+  },
+
+  resetRisk() { this._risk = 0; },
+
+  get riskLevel() { return this._risk; },
+
+  /**
+   * 取某个动作的随机等待毫秒数
+   * @param {'page'|'scan'|'apply'} kind
+   * @param {number} fallback preset='custom' 时用这个值（调用方自己的配置）
+   */
+  ms(kind, fallback) {
+    const cfg = this.config || {};
+    const pacing = cfg.pacing || {};
+    const preset = pacing.preset || 'normal';
+
+    // custom：尊重调用方自己的 intervalMin/Max 等设置
+    if (preset === 'custom') return fallback;
+
+    const table = this.PRESETS[preset] || this.PRESETS.normal;
+    let [min, max] = table[kind] || table.page;
+
+    // 风控自动降速
+    if (pacing.autoSlowdown !== false && this._risk > 0) {
+      const factor = this._risk === 1 ? 2 : 4;
+      min *= factor;
+      max *= factor;
+    }
+
+    // ±20% 抖动，避免固定节拍
+    const jitter = 0.8 + Math.random() * 0.4;
+    const v = (min + Math.random() * (max - min)) * jitter;
+    return Math.round(Math.max(300, v));
+  },
+};
+
+if (typeof window !== 'undefined') {
+  window.BossPacer = BossPacer;
+}
+

@@ -379,6 +379,9 @@
       bossErr('读取配置失败，改用默认配置: ' + (e && e.message));
       try { config = JSON.parse(JSON.stringify(BossStorage.DEFAULTS)); } catch (e2) { config = null; }
     }
+    // 把配置交给节奏控制器（防风控）
+    try { if (window.BossPacer) BossPacer.setConfig(config); } catch (e) { }
+
     if (!config) {
       paintSentinel('⚠️ 配置为空，插件未生效');
       return;

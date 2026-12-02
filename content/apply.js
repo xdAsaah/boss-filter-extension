@@ -92,6 +92,14 @@ const BossApply = {
   },
 
   randomInterval() {
+    // ★ 优先用全局节奏（防风控）；自定义模式下回落到 intervalMin/Max
+    try {
+      if (typeof BossPacer !== 'undefined' && BossPacer) {
+        const v = BossPacer.ms('apply', null);
+        if (v !== null) return v;
+      }
+    } catch (e) {}
+
     const min = (this.config.apply.intervalMin || 1) * 1000;
     const max = (this.config.apply.intervalMax || 1) * 1000;
     return Math.floor(Math.random() * (max - min + 1)) + min;

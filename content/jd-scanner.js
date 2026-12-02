@@ -41,6 +41,13 @@ const BossJdScanner = {
 
   /** 请求间隔：读文本比投递轻，间隔可以短一些但要随机 */
   randomInterval() {
+    // 读 JD 是高频请求，最容易触发风控 → 走全局节奏
+    try {
+      if (typeof BossPacer !== 'undefined' && BossPacer) {
+        const v = BossPacer.ms('scan', null);
+        if (v !== null) return v;
+      }
+    } catch (e) {}
     return 800 + Math.floor(Math.random() * 900);
   },
 

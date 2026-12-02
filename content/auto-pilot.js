@@ -341,6 +341,21 @@ const BossAutoPilot = {
 
   detectBlock() {
     const text = document.body ? (document.body.textContent || '') : '';
+
+    // ★ 软风控信号：URL 上带了 _security_check（实测出现过 ?_security_check=1_xxx）。
+    //   这时候页面还能用，但已经说明行为被标记了 —— 只降速，不中断。
+    if (/[?&]_security_check=/.test(location.search)) {
+      try {
+        if (typeof BossPacer !== 'undefined' && BossPacer) {
+          if (BossPacer.riskLevel === 0) {
+            BossPacer.markRisk(1);
+            this.log('⚠️ 检测到 BOSS 安全校验标记（_security_check），已自动放慢操作节奏', 'warn');
+          }
+        }
+      } catch (e) { }
+    }
+
+    // 硬风控：必须停
     if (/今日沟通人数已达上限|沟通人数已达上限|明天再试/.test(text)) return true;
     if (/请完成安全验证|滑动验证|验证码校验|访问过于频繁|操作过于频繁/.test(text)) return true;
     if (/\/web\/user\//.test(location.pathname)) return true;   // 被踢到登录页
