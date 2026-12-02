@@ -424,7 +424,10 @@
     // 初始扫描
     setTimeout(scanAndFilter, 1000);
 
-    bossLog('插件已就绪 ' + version + '，当前状态:' + (config.enabled ? '启用' : '暂停'));
+    // 注意：这里必须用全局的 EXT_VERSION（第 14 行定义），
+    // 不要用局部变量 version —— 它只在 injectDebugBar() 内部存在，
+    // 写错会抛 "ReferenceError: version is not defined" 导致整个 init 挂掉。
+    bossLog('插件已就绪 ' + EXT_VERSION + '，当前状态:' + (config.enabled ? '启用' : '暂停'));
     bossLog('当前页面: ' + location.hostname + location.pathname);
 
     // 结果计数

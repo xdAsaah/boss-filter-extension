@@ -8,11 +8,37 @@
  *     —— 浏览器自动注入失败时，后台再用 scripting 补注入。
  */
 
-importScripts('/utils/inject-files.js');
+// 注入清单来自 utils/inject-files.js
+//
+// ★ importScripts 在扩展「重新加载 / 更新」的瞬间可能失败：
+//   "Uncaught NetworkError: Failed to execute 'importScripts' ...
+//    The script at 'chrome-extension://.../utils/inject-files.js' failed to load."
+//   这时整个 service worker 会直接挂掉，自愈注入、徽章、消息处理全废。
+//   用 try/catch 兜底，失败时退回内联清单，保证后台还能工作。
+try {
+  importScripts('/utils/inject-files.js');
+} catch (e) {
+  console.warn('[BossFilter] inject-files.js 加载失败（扩展可能正在重载），改用内联清单:', e && e.message);
+}
+
+if (!self.BossInjectFiles) {
+  self.BossInjectFiles = {
+    js: [
+      'utils/storage.js',
+      'content/filter.js',
+      'content/apply.js',
+      'content/jd-scanner.js',
+      'content/detail-apply.js',
+      'content/auto-pilot.js',
+      'content/auto-search.js',
+      'content/content.js',
+      'content/debug.js',
+    ],
+    css: ['content/inject.css'],
+  };
+}
 
 const EXT_VERSION = chrome.runtime.getManifest().version;
-
-// 注入清单来自 utils/inject-files.js
 const CONTENT_FILES = self.BossInjectFiles.js;
 const CONTENT_CSS = self.BossInjectFiles.css;
 

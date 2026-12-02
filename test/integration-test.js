@@ -88,9 +88,17 @@ async function main() {
     runtime: { id: 'test-extension', onMessage: { addListener() {} }, sendMessage() {} },
   };
   // 静音页面 console
+  //
+  // ★ console.error 要**收集起来**而不是丢掉：
+  //   content.js 启动失败时会走 console.error('[BossFilter] 启动失败:', e)，
+  //   以前这里直接静音 → init 后半段崩了测试也发现不了
+  //   （真实事故：bossLog 里误用未定义变量 version，面板已注入但流程全断）。
   window.console.log = () => {};
   window.console.warn = () => {};
-  window.console.error = () => {};
+  const startupErrors = [];
+  window.console.error = (...args) => {
+    startupErrors.push(args.map(a => (a && a.stack) || String(a)).join(' '));
+  };
 
   // ---- 按 manifest 顺序加载真实脚本 ----
   const ctx = dom.getInternalVMContext();
@@ -189,6 +197,22 @@ async function main() {
   assert(deepScanCalls.length === 1, '自动触发了 1 次深度扫描', String(deepScanCalls.length));
   assert(deepScanCalls[0] && deepScanCalls[0].sort().join(',') === 'job1002,job1006',
     '只扫描待扫描的 job1002 / job1006', deepScanCalls[0] ? deepScanCalls[0].join(',') : 'none');
+
+  // ============================================================
+  console.log('\n【I7】启动过程没有抛错（init 完整跑完）');
+  {
+    // 这条能抓住「面板注入成功但 init 后半段崩了」的情况，
+    // 例如引用了未定义变量：ReferenceError: version is not defined
+    const startupFailed = startupErrors.filter(e => /启动失败/.test(e));
+    assert(startupFailed.length === 0,
+      '★ content.js 启动无异常（init 完整执行）',
+      startupFailed.join(' | ').slice(0, 300));
+
+    const otherErrs = startupErrors.filter(e => !/启动失败/.test(e));
+    assert(otherErrs.length === 0,
+      '启动过程中没有其它 console.error',
+      otherErrs.join(' | ').slice(0, 300));
+  }
 
   dom.window.close();
 
