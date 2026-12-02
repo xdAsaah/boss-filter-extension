@@ -1214,7 +1214,7 @@
   function setupAutoPilotHooks() {
     BossAutoPilot.hooks = {
       getCards: async () => allCards,
-      rescan: async () => { scanAndFilter(); updateDebugBar(); },
+      rescan: async () => { scanAndFilter(true); updateDebugBar(); },   // ★ 强制重扫，别被 5 秒去重挡住
       deepScan: async () => {
         const pending = allCards.filter(c => c.needsDeepScan);
         if (pending.length === 0) return;
@@ -1329,7 +1329,7 @@
   function setupAutoSearchHooks() {
     BossAutoSearch.hooks = {
       getCards: async () => allCards,
-      rescan: async () => { scanAndFilter(); updateDebugBar(); },
+      rescan: async () => { scanAndFilter(true); updateDebugBar(); },   // ★ 强制重扫，别被 5 秒去重挡住
       deepScan: async () => {
         const pending = allCards.filter(c => c.needsDeepScan);
         if (pending.length === 0) return;

@@ -519,6 +519,19 @@ const BossAutoSearch = {
       const total = (await this.hooks.getCards()).length;
       if (total === lastCount) break;
       lastCount = total;
+
+      // ★ 页面保护：BOSS 是无限滚动，翻页会把所有卡片都堆在 DOM 里。
+      //   翻到上千张时页面极可能 OOM 崩溃，表现是「content script 突然消失」，
+      //   收集结果全丢、任务状态卡住。到阈值就主动收手。
+      const MAX_DOM_CARDS = 2000;
+      if (total > MAX_DOM_CARDS) {
+        this.log(
+          `页面已累积 ${total} 张卡片，继续翻页可能让浏览器卡死，本组提前结束` +
+          `（可把「单组最多翻页数」调小到 20~30 避免这种情况）`,
+          'warn'
+        );
+        break;
+      }
     }
 
     // 终止原因说明（帮用户判断是"真到底了"还是"被页数上限截断"）
