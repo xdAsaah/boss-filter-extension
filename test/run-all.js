@@ -70,6 +70,7 @@ const suites = [
   ['薪资区间语义测试', 'salary-range-semantics-test.js'],
   ['操作节奏测试', 'pacing-test.js'],
   ['可中断停止测试', 'interruptible-stop-test.js'],
+  ['卡片已沟通标记测试', 'card-applied-mark-test.js'],
   ['popup界面测试', 'popup-experience-ui.js'],
 ];
 

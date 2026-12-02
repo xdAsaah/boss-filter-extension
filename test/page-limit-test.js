@@ -180,13 +180,24 @@ function boot({ pageCards = 5, bottomAt = 100, allMatched = true } = {}) {
   }
 
   // ============================================================
-  console.log('\n【G】命中率低时也应该继续翻页');
+  console.log('\n【G】枯竭检测：连续多页没新增就提前换搜索词');
   {
-    // 全部不匹配：collected 一直 0，靠页数上限停
+    // 全部不匹配 → 每页新增 0，连续 6 页后判定枯竭
     const { AS, getPages, logs } = boot({ pageCards: 5, bottomAt: 100, allMatched: false });
-    await AS.collectAllPages({ collect: { maxPagesPerTask: 8 } }, { keyword: 'x' }, 0, 9999);
-    assert(getPages() === 8, '命中 0 也照样翻到上限（不会因为没命中就提前放弃）', String(getPages()));
-    void logs;
+    await AS.collectAllPages({ collect: { maxPagesPerTask: 20 } }, { keyword: 'x' }, 0, 9999);
+    assert(getPages() <= 8, '★ 连续无新增后提前结束，不会白翻 20 页', String(getPages()));
+    assert(getPages() >= 5, '但也不会一两页就放弃', String(getPages()));
+    assert(logs.some(l => /基本搜完了/.test(l)), '日志说明该搜索词已搜完',
+      logs.filter(l => /搜完/.test(l)).join(' | '));
+  }
+
+  // ============================================================
+  console.log('\n【G2】有新岗位时不会被枯竭检测误杀');
+  {
+    // 每页都有新命中 → 应该一直翻到上限
+    const { AS, getPages } = boot({ pageCards: 2, bottomAt: 100, allMatched: true });
+    await AS.collectAllPages({ collect: { maxPagesPerTask: 12 } }, { keyword: 'x' }, 0, 99999);
+    assert(getPages() === 12, '每页都有新增 → 正常翻到页数上限', String(getPages()));
   }
 
   console.log('\n' + '-'.repeat(56));

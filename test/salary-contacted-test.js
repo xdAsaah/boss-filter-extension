@@ -13,7 +13,7 @@
  *   T3  日薪筛选：实习场景（100~400 元/天）
  *   T4  月薪筛选：全职场景（10~30K/月）
  *   T5  失败一律放行：薪资空 / 单位判不出 → 不淘汰
- *   T6  已沟通过滤：本地投递记录 / 详情页标记 / 开关关闭
+ *   T6  已沟通过滤：本地投递记录 / 卡片标记 / 开关关闭
  *   T7  配置迁移 v2 → v3：旧 { min, max } 搬进 month，日志字段补齐
  *   T8  jd-scanner.verifyApplied —— 详情页复核「是否已沟通」（含失败放行）
  */
@@ -247,9 +247,9 @@ function bootStorage(initial) {
     ], { appliedJobs: ['J001'], skipContacted: false });
     assert(cards2[0].matched === true, '关闭已沟通过滤后 → 不再淘汰', cards2[0].matchReason);
 
-    // 6c 详情页标记（card.applied）
+    // 6c 卡片标记（card.applied）
     const F = bootFilter();
-    assert(F.isContacted({ jobId: 'X', applied: true }, { appliedJobs: [] }) === true, '详情页标记 applied=true → 判为已沟通');
+    assert(F.isContacted({ jobId: 'X', applied: true }, { appliedJobs: [] }) === true, '卡片标记 applied=true → 判为已沟通');
     assert(F.isContacted({ jobId: 'X' }, { appliedJobs: [] }) === false, '无标记 + 无记录 → 未沟通');
     assert(F.isContacted({ jobId: 'X' }, { appliedJobs: ['X'] }) === true, '本地记录命中 → 已沟通');
 
@@ -269,7 +269,7 @@ function bootStorage(initial) {
     };
     F3.applyFilter(cards3[0], F3.config);
     assert(cards3[0].matched === false, '详情页复核标记后 → 被淘汰');
-    assert(/详情页/.test(cards3[0].matchReason), '原因标明来自详情页标记', cards3[0].matchReason);
+    assert(/页面已标记/.test(cards3[0].matchReason), '原因标明来自页面标记', cards3[0].matchReason);
   }
 
   // ---------- T7 配置迁移 v2 → v3 ----------

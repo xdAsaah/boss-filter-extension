@@ -421,6 +421,32 @@ const BossFilter = {
 
     const allText = [title, company, location, ...tags, text].join(' ').toLowerCase();
 
+    // ★ 检测列表卡片上的「已沟通 / 已投递」标记
+    //
+    //   为什么需要：appliedJobs 只记录**本插件投过的**，
+    //   用户自己在 BOSS 上手动聊过的岗位完全不在里面 ——
+    //   于是这些岗位每次搜索都会重新出现（用户反馈「推荐的基本都投了」）。
+    //
+    //   保守起见只在**短标签节点**上找，不用整卡文本匹配：
+    //   JD 摘要里出现「沟通」二字太常见，整卡匹配会大面积误杀。
+    let applied = false;
+    {
+      const attr = card.getAttribute('data-contact') || card.getAttribute('data-chat');
+      if (attr === '1' || attr === 'true') applied = true;
+
+      if (!applied) {
+        const MARK = /^(已沟通|已投递|继续沟通|已聊过|沟通过)$/;
+        const nodes = card.querySelectorAll(
+          'span, i, em, b, label, .tag, [class*="tag"], [class*="label"], [class*="status"], [class*="chat"]'
+        );
+        for (const node of nodes) {
+          if (node.children && node.children.length > 0) continue;
+          const t = (node.textContent || '').replace(/\s+/g, '');
+          if (t && t.length <= 6 && MARK.test(t)) { applied = true; break; }
+        }
+      }
+    }
+
     const parsed = {
       el: card,
       jobId,
@@ -437,6 +463,7 @@ const BossFilter = {
       education,
       tags,
       allText,
+      applied,           // ← 卡片上直接带「已沟通」标记时提前拦截
       matched: true,
       matchReason: '',
     };
@@ -1284,7 +1311,7 @@ const BossFilter = {
     // 0. 已沟通过（默认开）：搜索推荐很容易反复推同一批岗位，先剔掉聊过的
     if (cfg.skipContacted !== false && this.isContacted(card, cfg)) {
       card.matched = false;
-      card.matchReason = card.applied === true ? '已沟通过（详情页标记）' : '已沟通过（本地投递记录）';
+      card.matchReason = card.applied === true ? '已沟通过（页面已标记）' : '已沟通过（本地投递记录）';
       return;
     }
 

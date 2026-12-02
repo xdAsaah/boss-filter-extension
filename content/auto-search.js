@@ -471,6 +471,11 @@ const BossAutoSearch = {
 
     let page = 0;
     let lastCount = 0;
+    // ★ 枯竭检测：连续多少页一个新岗位都没收到。
+    //   已投 400+ 之后，同一个搜索词很快就只剩重复岗位，
+    //   与其把 25 页滚完，不如早点换下一个搜索词，覆盖面更广。
+    let zeroStreak = 0;
+    const ZERO_STREAK_LIMIT = 6;
     // 目标：本组收集 + 之前已收集 达到 target 就收工
     const goal = target > 0 ? target : this.MAX_RESULTS;
     const reached = () => (already + collected.length) >= goal;
@@ -502,12 +507,23 @@ const BossAutoSearch = {
 
       const n = await collectOnce();
       page++;
+
+      if (n === 0) zeroStreak++; else zeroStreak = 0;
       this.hooks.progress(`${taskItem.city || '不限'} · ${taskItem.keyword || '不限'} — 已收集 ${already + collected.length}/${goal}（第 ${page} 页）`);
       this.log(`第 ${page} 页：本页命中 ${n} 个，累计 ${already + collected.length}/${goal} 个`, 'info');
 
       // ★ 达到目标 → 立刻收工，不再翻页
       if (reached()) {
         this.log(`已收集 ${already + collected.length} 个，达到目标 ${goal} 个，停止搜索`, 'success');
+        break;
+      }
+
+      // ★ 连续多页没有新岗位 → 这个词基本枯竭了，换下一个搜索词
+      if (zeroStreak >= ZERO_STREAK_LIMIT) {
+        this.log(
+          `连续 ${zeroStreak} 页没有新岗位，「${taskItem.keyword || '不限'}」这个词基本搜完了，换下一个`,
+          'info'
+        );
         break;
       }
 
