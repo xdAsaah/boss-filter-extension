@@ -50,6 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const $applyGreeting = document.getElementById('applyGreeting');
   const $applyInterval = document.getElementById('applyInterval');
   const $applyMaxPerSession = document.getElementById('applyMaxPerSession');
+  const $collectMaxPages = document.getElementById('collectMaxPages');
   const $applyDailyLimit = document.getElementById('applyDailyLimit');
   const $toggleAutoApplyAfterSearch = document.getElementById('toggleAutoApplyAfterSearch');
   const $dailyCount = document.getElementById('dailyCount');
@@ -288,6 +289,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Today's count lives in chrome.storage.local (data layer), not in the synced config
     renderDailyStat();
 
+    // 收集设置
+    if ($collectMaxPages) {
+      const mp = Number(config.collect && config.collect.maxPagesPerTask);
+      $collectMaxPages.value = Number.isFinite(mp) ? mp : 50;
+    }
+
     // Stats
     $statFiltered.textContent = config.stats.totalFiltered;
     $statApplied.textContent = config.stats.totalApplied;
@@ -314,6 +321,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         exclude: parseKeywords($keywordsExclude.value),
         titleOnly: $toggleKeywordTitleOnly.checked,
         fromSearch: $toggleKeywordFromSearch.checked
+      },
+      collect: {
+        maxPagesPerTask: Math.max(0, parseInt($collectMaxPages.value, 10) || 0)
       },
       titleBlocklist: {
         enabled: $toggleTitleBlocklist.checked,

@@ -286,6 +286,20 @@ function assert(cond, label, detail) {
   assert(store.techStackExclude.stacks.join(',') === 'golang,java',
     '勾选的技术栈被保存', store.techStackExclude.stacks.join(','));
 
+  console.log('\n【UI】单组翻页上限');
+  const mp = doc.getElementById('collectMaxPages');
+  assert(!!mp, '存在「单组最多翻几页」输入框');
+  assert(mp.value === '50', '默认回填 50', mp.value);
+  mp.value = '0';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.collect && store.collect.maxPagesPerTask === 0,
+    '填 0（不限）被保存', JSON.stringify(store.collect));
+  mp.value = '80';
+  doc.getElementById('btnSave').click();
+  await new Promise(r => setTimeout(r, 300));
+  assert(store.collect.maxPagesPerTask === 80, '填 80 被保存', JSON.stringify(store.collect));
+
   console.log('\n' + '-'.repeat(56));
   console.log(failed === 0
     ? `\x1b[32mpopup UI 测试: ${passed} 通过, 0 失败\x1b[0m`

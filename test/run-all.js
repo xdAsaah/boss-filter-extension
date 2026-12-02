@@ -63,6 +63,7 @@ const suites = [
   ['已沟通过弹窗处理测试', 'dup-dialog-test.js'],
   ['职能/技术栈过滤测试', 'title-filters-test.js'],
   ['搜索词匹配岗位名称测试', 'keywords-fromsearch-test.js'],
+  ['翻页上限测试', 'page-limit-test.js'],
   ['薪资双区间/筛满即止测试', 'dual-salary-autofill-test.js'],
   ['popup界面测试', 'popup-experience-ui.js'],
 ];

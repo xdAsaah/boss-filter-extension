@@ -23,7 +23,9 @@ const BossAutoSearch = {
 
   TASK_TTL: 60 * 60 * 1000,      // 任务超过 1 小时视为失效
   MAX_RESULTS: 300,              // 汇总结果上限
-  MAX_PAGE_PER_TASK: 20,         // 单个搜索词最多翻多少页
+  // 单个搜索组最多翻多少页（默认值；实际以 config.collect.maxPagesPerTask 为准）
+  // ★ 0 = 不限：一直翻到「卡片数不再增长」或「达到目标数量」为止
+  MAX_PAGE_PER_TASK: 50,
 
   isRunning: false,
   stopRequested: false,   // 用户点了「停止自动搜索」
@@ -405,6 +407,8 @@ const BossAutoSearch = {
    */
   async collectAllPages(config, taskItem, already = 0, target = 0) {
     const collected = [];
+    // 本组已收集的 jobId（去重用）—— 无限滚动会把老卡片重复返回
+    const seenIds = new Set();
 
     // ★ 把「本页 URL 已按该求职类型服务端筛选过」告诉筛选器：
     //   此时本地 jobType 判定降级为只记录不淘汰，避免把 BOSS 已筛出的实习岗又杀一遍。
@@ -436,8 +440,20 @@ const BossAutoSearch = {
         }
       }
 
-      for (const c of hit) collected.push(this.toResult(c, taskItem));
-      return hit.length;
+      // ★ 按 jobId 去重后再累加。
+      //   BOSS 是无限滚动，getCards() 返回的是**累积的**卡片列表，
+      //   每翻一页都会把之前所有命中重新返回一遍。
+      //   旧代码无条件 push，导致 collected 被灌水（真实 11 个却记成 160），
+      //   还会让 MAX_RESULTS(300) 提前触发，把页数上限顶掉。
+      let added = 0;
+      for (const c of hit) {
+        const r = this.toResult(c, taskItem);
+        if (seenIds.has(r.jobId)) continue;
+        seenIds.add(r.jobId);
+        collected.push(r);
+        added++;
+      }
+      return added;
     };
 
     let page = 0;
@@ -446,7 +462,25 @@ const BossAutoSearch = {
     const goal = target > 0 ? target : this.MAX_RESULTS;
     const reached = () => (already + collected.length) >= goal;
 
-    while (page < this.MAX_PAGE_PER_TASK && collected.length < this.MAX_RESULTS && !reached()) {
+    // ★ 单组最多翻多少页：由配置决定，0 = 不限
+    //   设为 0 时只能靠「卡片数不再增长」「达到目标」「用户停止」来结束。
+    //   注意：BOSS 列表是无限滚动，翻到底后卡片数会稳定不变 → 会自然停下。
+    const cfgCollect = (config && config.collect) || {};
+    const rawMax = Number(cfgCollect.maxPagesPerTask);
+    const maxPages = Number.isFinite(rawMax) && rawMax >= 0
+      ? rawMax
+      : this.MAX_PAGE_PER_TASK;
+    const unlimitedPages = maxPages === 0;
+    if (page === 0) {
+      this.log(
+        unlimitedPages
+          ? `本组翻页不限页数（翻到没有新卡片为止）`
+          : `本组最多翻 ${maxPages} 页`,
+        'info'
+      );
+    }
+
+    while ((unlimitedPages || page < maxPages) && collected.length < this.MAX_RESULTS && !reached()) {
       // ★ 停止检查点：用户点「停止」后立刻跳出，不再翻页
       if (this.shouldStop()) {
         this.log('已停止自动搜索，结束本组收集', 'warn');
@@ -478,6 +512,14 @@ const BossAutoSearch = {
       const total = (await this.hooks.getCards()).length;
       if (total === lastCount) break;
       lastCount = total;
+    }
+
+    // 终止原因说明（帮用户判断是"真到底了"还是"被页数上限截断"）
+    if (!unlimitedPages && page >= maxPages && collected.length < this.MAX_RESULTS && !reached()) {
+      this.log(
+        `本组已到页数上限（${maxPages} 页），停止翻页 —— 想继续扫可在设置里调大「单组最多翻页数」或设为 0（不限）`,
+        'warn'
+      );
     }
 
     return collected;

@@ -105,6 +105,12 @@ const Storage = {
       day:   { min: 100, max: 400 },   // 实习日薪，单位：元/天
       month: { min: 0,   max: 100 }    // 全职月薪，单位：K/月
     },
+    // 收集设置
+    collect: {
+      // 单个搜索组最多翻多少页。0 = 不限（一直翻到没有新卡片为止）
+      // 20 页对 BOSS 的无限滚动来说太少了，经常在扫到目标数量前就被截断。
+      maxPagesPerTask: 50
+    },
     // 投递设置
     apply: {
       greeting: '您好，我对该岗位很感兴趣，期待进一步沟通。',
@@ -219,7 +225,7 @@ const Storage = {
   },
 
   /** 配置版本号，用于一次性迁移 */
-  SCHEMA: 14,
+  SCHEMA: 15,
 
   /** 获取完整配置（合并默认值 + 必要的迁移） */
   async getConfig() {
@@ -239,6 +245,10 @@ const Storage = {
     if (!config.keywords || typeof config.keywords !== 'object') config.keywords = { ...this.DEFAULTS.keywords };
     if (typeof config.keywords.titleOnly !== 'boolean') config.keywords.titleOnly = this.DEFAULTS.keywords.titleOnly;
     if (typeof config.keywords.fromSearch !== 'boolean') config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
+    if (!config.collect || typeof config.collect !== 'object') config.collect = { ...this.DEFAULTS.collect };
+    if (!(Number(config.collect.maxPagesPerTask) >= 0)) {
+      config.collect.maxPagesPerTask = this.DEFAULTS.collect.maxPagesPerTask;
+    }
     if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {
       config.titleBlocklist = { enabled: this.DEFAULTS.titleBlocklist.enabled, extra: [] };
     }
@@ -339,6 +349,8 @@ const Storage = {
    *           岗位关键词「只匹配标题」（keywords.titleOnly）。
    * v13 → v14：新增 keywords.fromSearch（默认开）——
    *           直接用「搜索关键词」（去岗位后缀后）匹配岗位名称，不用再单独维护岗位关键词。
+   * v14 → v15：新增 collect.maxPagesPerTask（默认 50，0 = 不限）——
+   *           原来硬编码 20 页，无限滚动列表经常在达标前就被截断。
    */
   async _migrate(config, raw) {
     const TYPE_WORDS = {
@@ -502,6 +514,13 @@ const Storage = {
     // v13 → v14：用搜索词匹配岗位名称
     if (typeof config.keywords.fromSearch !== 'boolean') {
       config.keywords.fromSearch = this.DEFAULTS.keywords.fromSearch;
+      changed = true;
+    }
+
+    // v14 → v15：单组最多翻页数（默认 50，0 = 不限）
+    if (!config.collect || typeof config.collect !== 'object') config.collect = {};
+    if (!(Number(config.collect.maxPagesPerTask) >= 0)) {
+      config.collect.maxPagesPerTask = this.DEFAULTS.collect.maxPagesPerTask;
       changed = true;
     }
     if (!config.titleBlocklist || typeof config.titleBlocklist !== 'object') {

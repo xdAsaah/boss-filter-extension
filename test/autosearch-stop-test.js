@@ -197,7 +197,7 @@ function mkCard(i) {
     const cfg0 = await S.getConfig();
     assert(cfg0.apply.intervalMin === 1, '默认 intervalMin = 1', String(cfg0.apply.intervalMin));
     assert(cfg0.apply.intervalMax === 1, '默认 intervalMax = 1（固定间隔）', String(cfg0.apply.intervalMax));
-    assert(cfg0._schema === 14, 'schema = 14', String(cfg0._schema));
+    assert(cfg0._schema === 15, 'schema = 15', String(cfg0._schema));
 
     // D2：旧默认 3-6 自动迁移到 1-1
     Object.assign(sync, {

@@ -254,7 +254,7 @@ const BASE = {
       stats: { totalFiltered: 0, totalApplied: 0, lastUsed: null },
     });
     const cfg2 = await S.getConfig();
-    assert(cfg2._schema === 14, 'schema 推进到 14', String(cfg2._schema));
+    assert(cfg2._schema === 15, 'schema 推进到 15', String(cfg2._schema));
     assert(cfg2.education && cfg2.education.enabled === false, 'v11→v12：补上 education（默认关）');
 
     // 用户已设置过 → 不被覆盖
