@@ -115,9 +115,12 @@ const BASE = {
     const F = boot();
     const cfg = { salary: { enabled: true, unit: 'both', day: { min: 250, max: 0 }, month: { min: 15, max: 40 } } };
 
-    // 200-250：min=200 < 250 但 max=250 >= 250 → 通过（区间有交集）
+    // 200-250：岗位最低只有 200，达不到 250 下限 → 淘汰
+    // （旧实现用 sal.max 比较，导致 200-250 因为上限 250 而被放行，日薪筛选形同失效）
     const c1 = { salary: F.parseSalary(PRIV('200') + '-' + PRIV('250') + '元/天') };
-    assert(F.checkSalary(c1, cfg).pass === true, '200-250 元/天 → 与 250 有交集，通过');
+    assert(F.checkSalary(c1, cfg).pass === false, '200-250 元/天 → 下限 200 < 250，淘汰');
+    assert(/薪资低于下限/.test(F.checkSalary(c1, cfg).reason), '淘汰原因写明薪资低于下限',
+      F.checkSalary(c1, cfg).reason);
 
     // 150-200：完全低于 250 → 淘汰
     const c2 = { salary: F.parseSalary(PRIV('150') + '-' + PRIV('200') + '元/天') };

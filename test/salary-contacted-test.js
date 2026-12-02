@@ -225,7 +225,8 @@ function bootStorage(initial) {
     const cards = runFilter([
       cardHtml({ title: 'Agent 工程师', salary: '25-40K', tags: ['3-5年'] }),
     ], { salary: { enabled: true, min: 30, max: 60 } }, 'https://www.zhipin.com/web/geek/jobs');
-    assert(cards[0].matched === true, '旧结构下 25-40K 对 30-60K 阈值 → 放行（上限 40 >= 下限 30）');
+    // 岗位最低 25K < 要求下限 30K → 淘汰（旧实现用上限 40 比较，会误放行）
+    assert(cards[0].matched === false, '旧结构下 25-40K 低于 30K 下限 → 淘汰');
   }
 
   // ---------- T6 已沟通过滤 ----------

@@ -915,12 +915,16 @@ const BossFilter = {
     if (min <= 0 && max <= 0) return { pass: true };   // 该单位没设阈值 → 放行
 
     const uLabel = this.salaryUnitLabel(unit);
-    const fmt = (v) => (unit === 'month' ? `${v}K` : `${v}`);
+    const fmt = (v) => String(v);                       // uLabel 里已经带单位，别再重复拼
 
-    if (min > 0 && sal.max > 0 && sal.max < min) {
+    // ★ 下限用 sal.min（岗位给的最低薪资）判断。
+    //   曾经错误地用 sal.max 比：设 249 下限时，「200-250元/天」因为上限 250 ≥ 249 就被放行，
+    //   导致日薪筛选形同失效（18 个结果里 13 个都低于下限）。
+    //   语义：岗位**最低**薪资达不到我的要求 → 淘汰。
+    if (min > 0 && sal.min > 0 && sal.min < min) {
       return { pass: false, reason: `薪资低于下限：${fmt(sal.min)}-${fmt(sal.max)}${uLabel} < ${fmt(min)}${uLabel}` };
     }
-    if (max > 0 && sal.min > max) {
+    if (max > 0 && sal.min > 0 && sal.min > max) {
       return { pass: false, reason: `薪资高于上限：${fmt(sal.min)}${uLabel} > ${fmt(max)}${uLabel}` };
     }
     return { pass: true };
