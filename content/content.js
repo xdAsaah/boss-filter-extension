@@ -104,16 +104,16 @@
     // 4. 面板日志区（如果展开）
     addLogToPanel(msg, type);
 
-    // 5. chrome.storage（每10条flush一次，减少写入）
-    if (_logs.length % 10 === 0) {
-      try {
-        const p = chrome.storage.local.set({ _bossDebugLogs: _logs.slice(-100) });
-        // ★ chrome.* 返回 Promise 时，扩展失效（context invalidated）会走 reject，
-        //   try/catch 抓不到 —— 必须显式 catch，否则控制台刷
-        //   "Uncaught (in promise) Error: Extension context invalidated."
-        if (p && typeof p.catch === 'function') p.catch(() => { });
-      } catch (e) { }
-    }
+    // 5. chrome.storage（每 5 条 flush 一次，减少写入但别丢关键日志）
+    if (_logs.length % 5 === 0) flushLogs();
+  }
+
+  /** 立刻把内存日志写进 storage —— 任务结束/异常前必须调，否则最后几条会丢 */
+  function flushLogs() {
+    try {
+      const p = chrome.storage.local.set({ _bossDebugLogs: _logs.slice(-100) });
+      if (p && typeof p.catch === 'function') p.catch(() => { });
+    } catch (e) { }
   }
 
   function addLogToPanel(msg, type) {
@@ -1231,7 +1231,7 @@
         applyVisualFilter();
         updatePanel();
       },
-      log: (msg, type) => addLog(msg, type),
+      log: (msg, type) => { addLog(msg, type); if (type === 'warn' || type === 'error' || type === 'success') flushLogs(); },
       progress: (done, limit, text) => {
         const row = document.getElementById('bfp-auto-row');
         const cnt = document.getElementById('bfp-auto-count');
@@ -1374,7 +1374,7 @@
         updatePanel();
         return contacted;
       },
-      log: (msg, type) => addLog(msg, type),
+      log: (msg, type) => { addLog(msg, type); if (type === 'warn' || type === 'error' || type === 'success') flushLogs(); },
       progress: (text) => {
         const ptext = document.getElementById('bfp-progress-text');
         const prog = document.getElementById('bfp-progress');

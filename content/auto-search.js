@@ -344,10 +344,10 @@ const BossAutoSearch = {
     task.progressMarks = task.progressMarks || {};
     const lastMark = Number(task.progressMarks[akey]) || 0;
     const nowTotal = Number(task.totalCollected) || 0;
-    const noProgress = task.attempts[akey] >= 4 && nowTotal <= lastMark;
+    const noProgress = task.attempts[akey] >= 6 && nowTotal <= lastMark;
     await this.saveTask(task);
 
-    if (noProgress || task.attempts[akey] > 5) {
+    if (noProgress || task.attempts[akey] > 7) {
       const why = noProgress
         ? `第 ${idx + 1} 组重新进入 ${task.attempts[akey]} 次且结果没有增加`
         : `第 ${idx + 1} 组反复重启 ${task.attempts[akey]} 次`;
@@ -383,8 +383,14 @@ const BossAutoSearch = {
     await this.saveTask(task);
 
     this.isRunning = true;
-    this.log(`[${idx + 1}/${task.tasks.length}] 正在筛选：${cur.city || '不限城市'} · ${cur.keyword || '不限关键词'}` +
-      `（第 ${task.attempts[akey]} 次进入本组）`, 'info');
+    this.log(
+      `[${idx + 1}/${task.tasks.length}] 正在筛选：${cur.city || '不限城市'} · ${cur.keyword || '不限关键词'}` +
+      `（第 ${task.attempts[akey]} 次进入本组，taskIndex=${idx}，exp=${cur.experience || '-'}）`,
+      'info'
+    );
+    // 记录当前 URL，便于判断是不是被重定向到了别的搜索词
+    this.log(`  当前 URL: ${String(location.href).slice(0, 140)}`, 'info');
+    this.log(`  期望 URL: ${String(this.urlFor(cur)).slice(0, 140)}`, 'info');
     this.hooks.progress(`第 ${idx + 1}/${task.tasks.length} 组：${cur.city || '不限'} · ${cur.keyword || '不限'} — 筛选并翻页收集中…`);
 
     // 等页面渲染出岗位
