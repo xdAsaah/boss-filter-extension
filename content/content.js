@@ -107,8 +107,12 @@
     // 5. chrome.storage（每10条flush一次，减少写入）
     if (_logs.length % 10 === 0) {
       try {
-        chrome.storage.local.set({ _bossDebugLogs: _logs.slice(-100) });
-      } catch(e) {}
+        const p = chrome.storage.local.set({ _bossDebugLogs: _logs.slice(-100) });
+        // ★ chrome.* 返回 Promise 时，扩展失效（context invalidated）会走 reject，
+        //   try/catch 抓不到 —— 必须显式 catch，否则控制台刷
+        //   "Uncaught (in promise) Error: Extension context invalidated."
+        if (p && typeof p.catch === 'function') p.catch(() => { });
+      } catch (e) { }
     }
   }
 
@@ -316,7 +320,55 @@
 
   // ==================== 初始化 ====================
 
+  /**
+   * 扩展上下文是否还活着？
+   *
+   * 扩展被「重新加载 / 更新 / 移除」后，已经打开的页面里残留的 content script
+   * 会与扩展失联：所有 chrome.* 调用抛
+   *   "Extension context invalidated"
+   *   "Could not establish connection. Receiving end does not exist."
+   * 而脚本本身还在跑，于是旧代码继续报错、刷屏。
+   *
+   * 这时唯一正确的做法是提示用户刷新页面，而不是硬撑。
+   */
+  function isExtensionAlive() {
+    try {
+      if (typeof chrome === 'undefined') return false;
+      // 没有 runtime 对象 → 可能是测试/非扩展环境，没法判断，宽松放行
+      if (!chrome.runtime) return true;
+      // runtime 在但 id 没了 → 扩展被重载/移除，上下文已失效
+      return !!chrome.runtime.id;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 上下文已失效 → 在页面上留个提示，然后不再做事 */
+  function bailIfContextDead() {
+    if (isExtensionAlive()) return false;
+    try {
+      const bar = document.getElementById('bfp-debug-msg');
+      if (bar) {
+        bar.textContent = '⚠️ 扩展已更新或重新加载，请关闭本页标签后重新打开 BOSS 页面（仅刷新可能不够）';
+        bar.style.color = '#ff4d4f';
+      }
+      const st = document.getElementById('bfp-debug-status');
+      if (st) { st.textContent = '⚠️ 需要刷新页面'; st.style.color = '#ff4d4f'; }
+    } catch (e) { }
+    // 把残留的定时器/监听都停掉，避免继续报错
+    try { window.__bossContextDead = true; } catch (e) { }
+    return true;
+  }
+
   async function init() {
+    // ★ 最先检查扩展上下文。
+    //   扩展重载后旧脚本会一直报 "Extension context invalidated"，
+    //   与其刷一堆错，不如直接提示用户刷新页面。
+    if (bailIfContextDead()) {
+      console.warn('[BossFilter] 扩展上下文已失效，请关闭标签页后重新打开 BOSS 页面');
+      return;
+    }
+
     // ★ 先注入调试条，再读配置。
     //   顺序很重要：读配置是异步的，万一它卡住/报错，调试条也必须已经在页面上。
     injectDebugBar();

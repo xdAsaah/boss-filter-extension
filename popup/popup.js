@@ -397,7 +397,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab && tab.url && tab.url.includes('zhipin.com')) {
-          chrome.tabs.sendMessage(tab.id, { action: 'refreshConfig', config });
+          const _p = chrome.tabs.sendMessage(tab.id, { action: 'refreshConfig', config });
+        if (_p && typeof _p.catch === 'function') _p.catch(() => { });
         }
       } catch(e) { /* 页面未加载content script，忽略 */ }
     } catch(e) {
@@ -440,7 +441,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab && tab.url && tab.url.includes('zhipin.com')) {
-        chrome.tabs.sendMessage(tab.id, { action: 'toggleEnabled', enabled: config.enabled });
+        const _p = chrome.tabs.sendMessage(tab.id, { action: 'toggleEnabled', enabled: config.enabled });
+        if (_p && typeof _p.catch === 'function') _p.catch(() => { });
       }
     } catch(e) { /* ignore */ }
   }
@@ -691,7 +693,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab && tab.url && tab.url.includes('zhipin.com')) {
-        chrome.tabs.sendMessage(tab.id, { action: 'refreshConfig', config });
+        const _p = chrome.tabs.sendMessage(tab.id, { action: 'refreshConfig', config });
+        if (_p && typeof _p.catch === 'function') _p.catch(() => { });
       }
     } catch (e) { /* ignore */ }
   }

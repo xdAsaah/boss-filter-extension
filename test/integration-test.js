@@ -83,7 +83,9 @@ async function main() {
         remove(keys, cb) { (Array.isArray(keys) ? keys : [keys]).forEach(k => delete localStore[k]); if (cb) cb(); },
       },
     },
-    runtime: { onMessage: { addListener() {} }, sendMessage() {} },
+    // ★ id 必须给：content.js 用 chrome.runtime.id 判断扩展上下文是否还活着
+    //   （扩展重载后旧脚本会失效，此时不能继续跑）
+    runtime: { id: 'test-extension', onMessage: { addListener() {} }, sendMessage() {} },
   };
   // 静音页面 console
   window.console.log = () => {};
