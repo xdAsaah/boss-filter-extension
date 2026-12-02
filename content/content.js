@@ -1324,7 +1324,15 @@
 
   function stopAutoApply() {
     BossAutoPilot.stop('用户点击停止');
-    document.getElementById('bfp-status').textContent = '停止中...';
+    try { if (typeof BossApply !== 'undefined' && BossApply.stop) BossApply.stop(); } catch (e) { }
+    // 结果面板的「一键投递」也用这个按钮停
+    try { resultsApplying = false; } catch (e) { }
+
+    // 立即给反馈，别让用户以为按钮没生效
+    const btn = document.getElementById('bfp-stop-auto');
+    if (btn) { btn.disabled = true; btn.textContent = '⏹ 正在停止…'; }
+    document.getElementById('bfp-status').textContent = '正在停止（当前这个岗位处理完就停，最多几秒）…';
+    addLog('收到停止指令，正在收尾…', 'warn');
   }
 
   // ==================== 自动搜索 → 汇总结果 → 手动一键投递 ====================
@@ -1783,8 +1791,14 @@
       if (progEl) progEl.textContent = `已完成 ${i + 1}/${list.length}（成功 ${done}，失败 ${failed}）`;
 
       if (i < list.length - 1) {
-        const ms = Math.floor(Math.random() * ((config.apply.intervalMax - config.apply.intervalMin + 1) * 1000)) + config.apply.intervalMin * 1000;
-        await new Promise(res => setTimeout(res, ms));
+        // ★ 走统一节奏（防风控），并且可被「停止」打断
+        const legacy = Math.floor(Math.random() * ((config.apply.intervalMax - config.apply.intervalMin + 1) * 1000)) + config.apply.intervalMin * 1000;
+        const ms = (typeof BossPacer !== 'undefined' && BossPacer) ? BossPacer.ms('apply', legacy) : legacy;
+        if (typeof BossPacer !== 'undefined' && BossPacer && BossPacer.sleepInterruptible) {
+          await BossPacer.sleepInterruptible(ms, () => !resultsApplying);
+        } else {
+          await new Promise(res => setTimeout(res, ms));
+        }
       }
     }
 

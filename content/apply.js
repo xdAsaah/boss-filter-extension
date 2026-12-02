@@ -91,6 +91,16 @@ const BossApply = {
     return new Promise(resolve => setTimeout(resolve, ms));
   },
 
+  /** 可中断等待：点「停止」后 200ms 内就醒，不用等完整间隔 */
+  async _sleepOrStop(ms) {
+    try {
+      if (typeof BossPacer !== 'undefined' && BossPacer && BossPacer.sleepInterruptible) {
+        return await BossPacer.sleepInterruptible(ms, () => this.stopRequested);
+      }
+    } catch (e) { }
+    return await this.sleep(ms);
+  },
+
   randomInterval() {
     // ★ 优先用全局节奏（防风控）；自定义模式下回落到 intervalMin/Max
     try {
@@ -228,7 +238,7 @@ const BossApply = {
 
       // 随机间隔
       if (i < toApply.length - 1 && !this.stopRequested) {
-        await this.sleep(this.randomInterval());
+        await this._sleepOrStop(this.randomInterval());
       }
     }
 

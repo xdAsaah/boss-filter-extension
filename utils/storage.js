@@ -911,6 +911,29 @@ const BossPacer = {
    * @param {'page'|'scan'|'apply'} kind
    * @param {number} fallback preset='custom' 时用这个值（调用方自己的配置）
    */
+  /**
+   * 可中断等待 —— 用户点「停止」后最多 200ms 就响应
+   *
+   * 为什么必须这样：投递间隔按节奏可能长达 16~36 秒（风控降速时）。
+   * 原来的 `await sleep(interval)` 是纯等待，中途不检查停止标志，
+   * 用户点了停止要等这一觉睡完才有反应 —— 表现就是「半天没反应」。
+   *
+   * @param {number} ms 总等待时长
+   * @param {() => boolean} shouldStop 返回 true 表示应立即中止
+   * @returns {Promise<boolean>} true=睡满，false=被中断
+   */
+  async sleepInterruptible(ms, shouldStop) {
+    const total = Math.max(0, Number(ms) || 0);
+    const end = Date.now() + total;
+    const STEP = 200;
+    while (Date.now() < end) {
+      if (typeof shouldStop === 'function' && shouldStop()) return false;
+      const left = end - Date.now();
+      await new Promise(r => setTimeout(r, Math.max(0, Math.min(STEP, left))));
+    }
+    return !(typeof shouldStop === 'function' && shouldStop());
+  },
+
   ms(kind, fallback) {
     const cfg = this.config || {};
     const pacing = cfg.pacing || {};

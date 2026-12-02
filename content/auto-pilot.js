@@ -311,8 +311,8 @@ const BossAutoPilot = {
         // 随机间隔，模拟人工
         if (!this.stopRequested) {
           const ms = this.randomInterval(config);
-          this.log(`等待 ${(ms / 1000).toFixed(1)} 秒…`, 'info');
-          await this.sleep(ms);
+          this.log(`等待 ${(ms / 1000).toFixed(1)} 秒…（点「停止」可随时中断）`, 'info');
+          await this._sleepOrStop(ms);
         }
       }
 
@@ -338,6 +338,16 @@ const BossAutoPilot = {
   },
 
   // ==================== 风控检测 ====================
+
+  /** 可中断等待：点「停止」后 200ms 内就醒 */
+  async _sleepOrStop(ms) {
+    try {
+      if (typeof BossPacer !== 'undefined' && BossPacer && BossPacer.sleepInterruptible) {
+        return await BossPacer.sleepInterruptible(ms, () => this.stopRequested);
+      }
+    } catch (e) { }
+    return await this.sleep(ms);
+  },
 
   detectBlock() {
     const text = document.body ? (document.body.textContent || '') : '';
