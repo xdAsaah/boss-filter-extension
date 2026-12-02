@@ -52,6 +52,25 @@
   let observer = null;
   let panelEl = null;
   let allCards = [];
+  // ★ 增量扫描缓存：Element → 已解析卡片。
+  //   BOSS 是无限滚动，老卡片节点一直留在 DOM 里；以前每页都把全部卡片重新解析一遍，
+  //   翻到第 20 页等于把 302 张再解析一次（整组累计约 3000 次，实际只有 302 张）。
+  //   现在只解析新节点，老节点复用；filter() 仍然全量跑（300 张只要 ~2ms）。
+  let parseCache = new WeakMap();
+  let lastScanSig = '';
+  let lastScanAt = 0;
+
+  // ★ 淘汰明细落盘：把每次扫描到的岗位（含命中/淘汰原因）合并写入
+  //   chrome.storage.local['_bossScanDump']，用于事后分析筛选规则是否误杀。
+  //   只存本地，不上传；按 jobId 合并，最多 4000 条，超出丢最早的。
+  const SCAN_DUMP_KEY = '_bossScanDump';
+  const SCAN_DUMP_MAX = 4000;
+  let scanDumpMap = new Map();      // jobId → 记录
+  let scanDumpRun = 0;              // 本轮自动搜索的 startedAt（换轮即重置）
+  let scanDumpLoaded = false;
+  let lastDumpSig = '';
+  let dumpTimer = null;
+
   let selectedCards = new Set();
   let isPanelExpanded = true;   // 默认展开，否则用户找不到按钮
   let debugBar = null;
@@ -315,6 +334,17 @@
       bossErr('读取已投递历史失败: ' + (e && e.message));
     }
     BossFilter.config = config;
+
+    // ★ 读回淘汰明细落盘；本轮自动搜索的 startedAt 变了就重置（避免两轮混在一起）
+    let dumpRun = 0;
+    try {
+      if (window.BossAutoSearch && BossAutoSearch.loadTask) {
+        const t = await BossAutoSearch.loadTask();
+        dumpRun = (t && t.startedAt) || 0;
+      }
+    } catch (e) {}
+    await loadScanDump(dumpRun);
+
     paintSentinel('运行中');
 
     // 岗位详情页：只负责执行「投递」，不注入列表页的面板
@@ -369,13 +399,13 @@
       case 'refreshConfig':
         config = msg.config;
         BossFilter.config = config;
-        scanAndFilter();
+        scanAndFilter(true);
         sendResponse({ ok: true });
         break;
       case 'toggleEnabled':
         config.enabled = msg.enabled;
         BossFilter.config = config;
-        scanAndFilter();
+        scanAndFilter(true);
         sendResponse({ ok: true });
         break;
       case 'getStatus':
@@ -533,7 +563,141 @@
 
   // ==================== 扫描与筛选 ====================
 
-  function scanAndFilter() {
+  /**
+   * 卡片签名：数量 + 首尾岗位链接。
+   * 无限滚动只会追加，所以「数量 + 尾卡」不变就说明还是同一批卡片。
+   */
+  function scanSignature(rawCards) {
+    if (!rawCards.length) return '0';
+    const pick = (el) => {
+      try {
+        const a = el.querySelector('a[href*="/job_detail/"],a[href*="/job/"]');
+        return a ? (a.getAttribute('href') || '') : '';
+      } catch (e) { return ''; }
+    };
+    return rawCards.length + '#' + pick(rawCards[0]) + '#' + pick(rawCards[rawCards.length - 1]);
+  }
+
+  /** 当前卡片的详情页链接（用来判断节点是否被复用） */
+  function scanCardHref(card) {
+    try {
+      const a = card.querySelector('a[href*="/job_detail/"],a[href*="/job/"]');
+      return a ? (a.getAttribute('href') || '') : '';
+    } catch (e) { return ''; }
+  }
+
+  // ==================== 淘汰明细落盘（调试用） ====================
+
+  /** 初始化时读回上一次的落盘，按 jobId 合并；换了新一轮自动搜索就重置 */
+  function loadScanDump(runStartedAt) {
+    return new Promise(resolve => {
+      try {
+        chrome.storage.local.get(SCAN_DUMP_KEY, got => {
+          try {
+            const d = got && got[SCAN_DUMP_KEY];
+            const oldRun = (d && d.runStartedAt) || 0;
+            const newRun = runStartedAt || 0;
+            // 新一轮（startedAt 变了）→ 清空旧数据，避免两轮混在一起
+            if (newRun && oldRun !== newRun) {
+              scanDumpMap = new Map();
+              scanDumpRun = newRun;
+            } else {
+              if (d && Array.isArray(d.cards)) {
+                scanDumpMap = new Map(d.cards.map(c => [c.jobId, c]).filter(([k]) => k));
+              }
+              if (newRun) scanDumpRun = newRun;
+            }
+          } catch (e) {}
+          scanDumpLoaded = true;
+          resolve();
+        });
+      } catch (e) {
+        scanDumpLoaded = true;
+        resolve();
+      }
+    });
+  }
+
+  /** 写进落盘的配置快照（不含 360 条 appliedJobs，避免把文件撑大） */
+  function scanDumpConfig() {
+    if (!config) return null;
+    const keys = [
+      'searchKeywords', 'keywords', 'jobType', 'experience', 'education', 'location',
+      'hrActivity', 'salary', 'titleBlocklist', 'techStackExclude', 'companyBlacklist',
+      'excludeOutsourcing', 'excludeHeadhunter', 'skipContacted', 'checkDetailApplied', 'collect',
+    ];
+    const out = {};
+    for (const k of keys) {
+      if (config[k] !== undefined) out[k] = config[k];
+    }
+    out.appliedCount = Array.isArray(config.appliedJobs) ? config.appliedJobs.length : 0;
+    return out;
+  }
+
+  /** 把本次扫描结果合并进落盘（每页一次；同签名不重复写） */
+  function saveScanDump(sig) {
+    if (!scanDumpLoaded || !config) return;
+    if (sig && sig === lastDumpSig) return;
+    lastDumpSig = sig || '';
+
+    const now = Date.now();
+    let query = '';
+    try { query = new URLSearchParams(location.search).get('query') || ''; } catch (e) {}
+    const pageUrl = location.pathname + location.search;
+
+    for (const c of allCards) {
+      if (!c || !c.jobId) continue;
+      scanDumpMap.set(c.jobId, {
+        jobId: c.jobId,
+        title: c.title || '',
+        company: c.company || '',
+        salaryText: c.salaryText || '',
+        salary: c.salary || null,
+        location: c.location || '',
+        tags: c.tags || [],
+        jobType: c.jobType || null,
+        experience: c.experience || null,
+        education: c.education || null,
+        hrActivity: c.hrActivity || null,
+        matched: !!c.matched,
+        needsDeepScan: !!c.needsDeepScan,
+        reason: c.matchReason || '',
+        href: c.jobDetailUrl || '',
+        query,
+        pageUrl,
+        scannedAt: now,
+      });
+    }
+
+    // 超出上限：丢最早写入的
+    while (scanDumpMap.size > SCAN_DUMP_MAX) {
+      const first = scanDumpMap.keys().next().value;
+      scanDumpMap.delete(first);
+    }
+
+    const payload = {
+      version: 1,
+      updatedAt: now,
+      runStartedAt: scanDumpRun,
+      count: scanDumpMap.size,
+      lastPage: pageUrl,
+      lastQuery: query,
+      config: scanDumpConfig(),
+      cards: [...scanDumpMap.values()],
+    };
+    try {
+      chrome.storage.local.set({ [SCAN_DUMP_KEY]: payload });
+    } catch (e) {}
+  }
+
+  /** 清除落盘（用户点「清除全部」时一起清） */
+  function clearScanDump() {
+    scanDumpMap = new Map();
+    lastDumpSig = '';
+    try { chrome.storage.local.remove(SCAN_DUMP_KEY); } catch (e) {}
+  }
+
+  function scanAndFilter(force) {
     if (!config.enabled) {
       // 关闭筛选时恢复所有卡片
       restoreAllCards();
@@ -543,6 +707,17 @@
 
     // 解析所有岗位卡片
     const rawCards = BossFilter.findJobCards();
+
+    // ★ 去重：同一批卡片在 5 秒内被重复触发扫描时直接跳过。
+    //   实际一页会被扫 2~3 次（MutationObserver 防抖 + nextPage 的 rescan + collectOnce 的 rescan）。
+    const sig = scanSignature(rawCards);
+    const now = Date.now();
+    if (!force && sig === lastScanSig && now - lastScanAt < 5000 && allCards.length === rawCards.length) {
+      return;
+    }
+    lastScanSig = sig;
+    lastScanAt = now;
+
     bossLog('scanAndFilter: 找到 ' + rawCards.length + ' 个原始卡片');
 
     if (rawCards.length === 0) {
@@ -551,7 +726,18 @@
       bossWarn('诊断: ' + diag.totalLi + '个li, ' + diag.liWithClassJob.length + '个含job类名');
     }
 
-    allCards = rawCards.map(card => BossFilter.parseJobCard(card));
+    // ★ 增量解析：只解析新出现的节点，老节点复用缓存。
+    //   节点的详情页链接变了（列表复用 DOM）才重新解析。
+    allCards = rawCards.map(card => {
+      const href = scanCardHref(card);
+      let c = parseCache.get(card);
+      if (!c || c._href !== href) {
+        c = BossFilter.parseJobCard(card);
+        c._href = href;
+        parseCache.set(card, c);
+      }
+      return c;
+    });
 
     // 应用筛选（层1卡片级过滤 + 层2关键词标记needsDeepScan）
     BossFilter.filter(allCards);
@@ -590,12 +776,20 @@
     updatePanel();
     updateDebugBar();
 
+    // ★ 淘汰明细落盘（招聘分析用；只写本地）
+    saveScanDump(sig);
+
     // 清除重新选择
     selectedCards.clear();
     updateSelectedDisplay();
 
     // 自动触发深度扫描（如果有待扫描的卡片）
-    if (needsScanCount > 0) {
+    //
+    // ★ 自动搜索运行期间**不要**挂这个定时器：
+    //   collectAllPages 自己会调 hooks.deepScan()，两边同时跑会互相打断
+    //   （日志里「第 N 组重启 2 次」以及任务结束后深扫还在跑，都是这个竞态）。
+    const autoSearchRunning = !!(window.BossAutoSearch && BossAutoSearch.isRunning);
+    if (needsScanCount > 0 && !autoSearchRunning) {
       bossLog('⏳ ' + needsScanCount + ' 个岗位需要深度扫描JD关键词，3秒后自动开始...');
       setTimeout(autoStartDeepScan, 3000);
     }
@@ -1425,6 +1619,7 @@
         if (p) p.style.display = 'none';
       }
       await BossAutoSearch.clearResults();
+      clearScanDump();
     }
 
     resultsSelected.clear();

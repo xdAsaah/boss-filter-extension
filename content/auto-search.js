@@ -333,17 +333,23 @@ const BossAutoSearch = {
     const akey = String(idx);
     task.attempts[akey] = (task.attempts[akey] || 0) + 1;
 
-    // ★ 无进展检测：重启了但累计结果没涨，说明这组根本没在推进（页面在空转）。
-    //   第 2 次无进展就跳过，不用等 4 次，省时间也少一次无效刷新。
+    // ★ 无进展检测：**只在真的反复重来时**才判定卡住
+    //
+    //   踩过的坑：上一版用 attempts >= 2 判定，结果 6 个组全被跳过、筛出 0 个。
+    //   原因：「这组没筛到东西」和「这组卡住了」是两回事 —— 筛选条件严的时候
+    //   某组收集 0 个是正常的，不该被当成故障。
+    //
+    //   现在：同一组被重新进入 ≥4 次、且累计结果一直没涨，才判定卡住。
+    //   正常切组时每组只进入 1 次，不会误伤。
     task.progressMarks = task.progressMarks || {};
     const lastMark = Number(task.progressMarks[akey]) || 0;
     const nowTotal = Number(task.totalCollected) || 0;
-    const noProgress = task.attempts[akey] >= 2 && nowTotal <= lastMark;
+    const noProgress = task.attempts[akey] >= 4 && nowTotal <= lastMark;
     await this.saveTask(task);
 
-    if (noProgress || task.attempts[akey] > 3) {
+    if (noProgress || task.attempts[akey] > 5) {
       const why = noProgress
-        ? `第 ${idx + 1} 组重启 ${task.attempts[akey]} 次且结果没有增加`
+        ? `第 ${idx + 1} 组重新进入 ${task.attempts[akey]} 次且结果没有增加`
         : `第 ${idx + 1} 组反复重启 ${task.attempts[akey]} 次`;
       this.log(`${why}，跳过该组继续后面的搜索`, 'warn');
       task.tasks[idx].done = true;
@@ -377,7 +383,8 @@ const BossAutoSearch = {
     await this.saveTask(task);
 
     this.isRunning = true;
-    this.log(`[${idx + 1}/${task.tasks.length}] 正在筛选：${cur.city || '不限城市'} · ${cur.keyword || '不限关键词'}`, 'info');
+    this.log(`[${idx + 1}/${task.tasks.length}] 正在筛选：${cur.city || '不限城市'} · ${cur.keyword || '不限关键词'}` +
+      `（第 ${task.attempts[akey]} 次进入本组）`, 'info');
     this.hooks.progress(`第 ${idx + 1}/${task.tasks.length} 组：${cur.city || '不限'} · ${cur.keyword || '不限'} — 筛选并翻页收集中…`);
 
     // 等页面渲染出岗位
@@ -502,9 +509,9 @@ const BossAutoSearch = {
       if (this.shouldStop()) break;
 
       // 翻页（复用 auto-pilot 的翻页能力）
+      // ★ nextPage 现在会等「卡片数稳定」再返回，这里不再额外固定 sleep(1500)。
       const more = await BossAutoPilot.nextPage();
       if (!more) break;
-      await BossAutoPilot.sleep(1500);
 
       // 停止检查点：翻页等待后
       if (this.shouldStop()) break;

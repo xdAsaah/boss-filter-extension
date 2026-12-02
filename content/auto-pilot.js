@@ -423,7 +423,11 @@ const BossAutoPilot = {
     }
 
     // 等待新卡片出现
+    // ★ 轮询 150ms，等「卡片数连续两次不再增长」再返回，而不是固定死等。
+    //   以前是 500ms 轮询 + 命中后 sleep(800)，正常页面白等 1 秒多。
     const deadline = Date.now() + this.PAGE_WAIT_MS;
+    let lastSeen = before;
+    let stable = 0;
     while (Date.now() < deadline) {
       if (this.stopRequested) return false;
       if (this.detectBlock()) return false;
@@ -431,12 +435,20 @@ const BossAutoPilot = {
       if (this._urlChanged(urlBefore)) return false;
       const now = this._cardCount();
       if (now > before) {
-        this.log(`新加载 ${now - before} 个岗位（共 ${now}）`, 'info');
-        await this.hooks.rescan();
-        await this.sleep(800);
-        return true;
+        if (now === lastSeen) {
+          stable++;
+        } else {
+          lastSeen = now;
+          stable = 0;
+        }
+        // 连续 2 次（约 300ms）数量不再增长 → 这一批加载完了
+        if (stable >= 2) {
+          this.log(`新加载 ${now - before} 个岗位（共 ${now}）`, 'info');
+          await this.hooks.rescan();
+          return true;
+        }
       }
-      await this.sleep(500);
+      await this.sleep(150);
     }
 
     // 再兜底一次：滚动
@@ -452,8 +464,8 @@ const BossAutoPilot = {
 
     const after = this._cardCount();
     if (after > before) {
+      this.log(`新加载 ${after - before} 个岗位（共 ${after}）`, 'info');
       await this.hooks.rescan();
-      await this.sleep(800);
       return true;
     }
 

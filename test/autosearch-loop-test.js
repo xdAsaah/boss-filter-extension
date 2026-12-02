@@ -103,7 +103,7 @@ function mkTask(over = {}) {
   {
     const { AS, store, navs, logs } = boot();
 
-    const task = mkTask({ taskIndex: 1, attempts: { '0': 1, '1': 3 } });  // 第 2 组已重启 3 次
+    const task = mkTask({ taskIndex: 1, attempts: { '0': 1, '1': 5 } });  // 第 2 组已进入 5 次
     store[AS.TASK_KEY] = task;
 
     AS.collectAllPages = async () => [];   // 不该被调用（会先跳过）
@@ -128,8 +128,8 @@ function mkTask(over = {}) {
   {
     const { AS, store, navs, logs } = boot();
 
-    // 第 2 组重启过 1 次，且当时累计就是 19（没有进展）
-    const task = mkTask({ taskIndex: 1, attempts: { '1': 1 }, progressMarks: { '1': 19 } });
+    // 第 2 组已进入 3 次，且累计一直是 19（没有进展）
+    const task = mkTask({ taskIndex: 1, attempts: { '1': 3 }, progressMarks: { '1': 19 } });
     store[AS.TASK_KEY] = task;
 
     AS.collectAllPages = async () => [];
@@ -147,7 +147,7 @@ function mkTask(over = {}) {
 
     const task = mkTask({
       taskIndex: 3,
-      attempts: { '3': 3 },
+      attempts: { '3': 5 },
       tasks: [
         { keyword: 'a', done: true },
         { keyword: 'b', done: true },
@@ -216,6 +216,46 @@ function mkTask(over = {}) {
 
     const results = await AS.loadResults();
     assert(results.length === 3, '结果正常保存', String(results.length));
+  }
+
+  // ============================================================
+  console.log('\n【6】★ 关键：某组「没筛到东西」不能当成「卡住」');
+  {
+    // 真实事故：noProgress 阈值太严（attempts>=2），6 个组全被跳过、筛出 0 个。
+    // 现在必须满足：进入 >=4 次 且 累计没涨 才算卡住。
+    const { AS, store, navs } = boot();
+
+    // 场景 A：第 2 次进入、累计 0 → 不该跳过，应该正常往下跑
+    {
+      const task = mkTask({ taskIndex: 1, attempts: { '1': 1 }, progressMarks: { '1': 0 }, totalCollected: 0 });
+      store[AS.TASK_KEY] = task;
+      AS.collectAllPages = async () => [];
+      await AS.runOnPage({});
+      const saved = store[AS.TASK_KEY];
+      assert(saved.tasks[1].skipped !== true, '第 2 次进入 且 0 结果 → 不跳过（继续跑）✅');
+      assert(saved.tasks[1].done === true, '走正常流程标记完成');
+    }
+
+    // 场景 B：第 3 次进入、累计 0 → 仍不跳过
+    {
+      const { AS: AS2, store: st2 } = boot();
+      const task = mkTask({ taskIndex: 1, attempts: { '1': 2 }, progressMarks: { '1': 0 }, totalCollected: 0 });
+      st2[AS2.TASK_KEY] = task;
+      AS2.collectAllPages = async () => [];
+      await AS2.runOnPage({});
+      assert(st2[AS2.TASK_KEY].tasks[1].skipped !== true, '第 3 次进入 且 0 结果 → 仍不跳过 ✅');
+    }
+
+    // 场景 C：第 4 次进入、累计还是 0 → 才判定卡住
+    {
+      const { AS: AS3, store: st3, logs: lg3 } = boot();
+      const task = mkTask({ taskIndex: 1, attempts: { '1': 3 }, progressMarks: { '1': 0 }, totalCollected: 0 });
+      st3[AS3.TASK_KEY] = task;
+      AS3.collectAllPages = async () => [];
+      await AS3.runOnPage({});
+      assert(st3[AS3.TASK_KEY].tasks[1].skipped === true, '第 4 次进入 且 0 结果 → 跳过');
+      assert(lg3.some(l => /没有增加/.test(l)), '日志写明「结果没有增加」', lg3.join(' | '));
+    }
   }
 
   console.log('\n' + '-'.repeat(56));

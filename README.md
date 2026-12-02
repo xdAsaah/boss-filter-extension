@@ -94,6 +94,22 @@ docs/                  设计与实证文档
 
 ---
 
+## 调试：淘汰明细（本地）
+
+每次扫描会把这一页看到的所有岗位（不论命中还是淘汰）合并写入
+`chrome.storage.local['_bossScanDump']`，用来事后核对筛选规则有没有误杀：
+
+- 按 `jobId` 去重，最多 4000 条，超出丢最早写入的
+- 每条包含：`title / company / salaryText / salary / location / tags / jobType /
+  experience / education / hrActivity / matched / needsDeepScan / reason / href /
+  query / pageUrl / scannedAt`
+- 顶层带 `config` 快照（薪资区间、关键词、职能黑名单、技术栈等），**不含** 360 条
+  `appliedJobs`
+- 新一轮自动搜索（`_bossSearchTask.startedAt` 变化）会重置；点面板「🗑 清除全部」也会清
+- 只写本机 `chrome.storage.local`，不上传
+
+---
+
 ## 隐私
 
 仓库**不包含**任何个人使用数据：

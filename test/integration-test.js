@@ -64,6 +64,7 @@ async function main() {
 
   // ---- mock chrome API（只用插件真正调用的那几个）----
   const store = JSON.parse(JSON.stringify(TEST_CONFIG));
+  const localStore = {};
   window.chrome = {
     storage: {
       sync: {
@@ -71,8 +72,15 @@ async function main() {
         set(items, cb) { Object.assign(store, items); if (cb) cb(); },
       },
       local: {
-        set(items, cb) { if (cb) cb(); },
-        get(keys, cb) { cb({}); },
+        set(items, cb) { Object.assign(localStore, items); if (cb) cb(); },
+        get(keys, cb) {
+          let out = {};
+          if (keys == null) out = JSON.parse(JSON.stringify(localStore));
+          else if (typeof keys === 'string') out = { [keys]: localStore[keys] };
+          else if (Array.isArray(keys)) for (const k of keys) if (k in localStore) out[k] = localStore[k];
+          cb(out);
+        },
+        remove(keys, cb) { (Array.isArray(keys) ? keys : [keys]).forEach(k => delete localStore[k]); if (cb) cb(); },
       },
     },
     runtime: { onMessage: { addListener() {} }, sendMessage() {} },
@@ -118,6 +126,19 @@ async function main() {
   assert(status('bfp-pending') === '2', '面板「待扫描」= 2', String(status('bfp-pending')));
   assert(status('bfp-selected') === '0', '面板「已选中」= 0', String(status('bfp-selected')));
   assert(status('bfp-badge') === '2', '浮动按钮角标 = 2', String(status('bfp-badge')));
+
+  console.log('\n【I2b】淘汰明细落盘 _bossScanDump');
+  const dump = localStore._bossScanDump;
+  assert(!!dump, '已写入 _bossScanDump');
+  assert(dump && dump.count === 7, '落盘 7 条（按 jobId 去重）', dump && String(dump.count));
+  assert(dump && Array.isArray(dump.cards) && dump.cards.length === 7, 'cards 数组 7 条', dump && String(dump.cards.length));
+  assert(dump && dump.lastQuery === 'agent', 'lastQuery = agent', dump && String(dump.lastQuery));
+  assert(dump && dump.config && !!dump.config.salary, '带配置快照（含 salary）');
+  assert(dump && dump.cards.every(c =>
+    c.jobId && typeof c.title === 'string' && typeof c.company === 'string' &&
+    typeof c.reason === 'string' && typeof c.matched === 'boolean' && typeof c.scannedAt === 'number'
+  ), '每条含 jobId/title/company/reason/matched/scannedAt');
+  assert(dump && dump.cards.filter(c => c.matched).length === 2, '落盘里命中 2 条', dump && String(dump.cards.filter(c => c.matched).length));
 
   console.log('\n【I3】卡片视觉状态（真实 applyVisualFilter）');
   const visual = {
