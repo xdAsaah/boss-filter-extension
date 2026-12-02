@@ -558,6 +558,23 @@
     const matchedCount = allCards.filter(c => c.matched).length;
     const needsScanCount = allCards.filter(c => c.needsDeepScan).length;
     bossLog('筛选结果: ' + matchedCount + ' 直接匹配, ' + needsScanCount + ' 待深度扫描, ' + allCards.length + ' 总计');
+
+    // ★ 淘汰分布：告诉用户「到底是哪一层筛得最狠」
+    //   条件一多就容易筛空，没有这个统计只能靠猜。
+    try {
+      const killed = allCards.filter(c => !c.matched && !c.needsDeepScan);
+      if (killed.length) {
+        const dist = {};
+        for (const c of killed) {
+          // 取原因前缀（去掉冒号后的细节），比如「薪资低于下限: ...」→「薪资低于下限」
+          const raw = String(c.matchReason || '未标注').trim();
+          const key = raw.split(/[:：]/)[0].replace(/（.*$/, '').trim() || '未标注';
+          dist[key] = (dist[key] || 0) + 1;
+        }
+        const top = Object.entries(dist).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        bossLog('淘汰分布: ' + top.map(([k, v]) => `${k}×${v}`).join('  |  '));
+      }
+    } catch (e) { }
     if (matchedCount === 0 && needsScanCount === 0 && allCards.length > 0) {
       const reasons = allCards.slice(0, 3).map(c => c.matchReason).filter(Boolean);
       bossWarn('前3条不匹配原因: ' + JSON.stringify(reasons));
